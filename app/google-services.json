@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "604728903548",
+    "project_id": "fall-b2b64",
+    "storage_bucket": "fall-b2b64.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:604728903548:android:aec625889c95c0e36c46f9",
+        "android_client_info": {
+          "package_name": "com.example.simats"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAnDOMqYz8YhCtTSy8-6GxeIZu94vv4jyk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
