@@ -105,19 +105,32 @@ fun AddEditMedicationScreen(
         val totalMinutes = MedicationRepository.parseTimeMinutes(timeText)
         val initHour = if (totalMinutes < 24 * 60) totalMinutes / 60 else 8
         val initMinute = if (totalMinutes < 24 * 60) totalMinutes % 60 else 0
-        TimePickerDialog(
-            context,
-            { _, hourOfDay, minute ->
-                val cal = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    set(Calendar.MINUTE, minute)
-                }
-                timeText = SimpleDateFormat("hh:mm a", Locale.US).format(cal.time)
-            },
-            initHour,
-            initMinute,
-            false,
-        ).show()
+        try {
+            TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    val cal = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, hourOfDay)
+                        set(Calendar.MINUTE, minute)
+                    }
+                    timeText = try {
+                        val pattern = "hh:mm a".replace("j", "h").replace("J", "H")
+                        SimpleDateFormat(pattern, Locale.US).format(cal.time)
+                    } catch (_: Exception) {
+                        val amPm = if (hourOfDay >= 12) "PM" else "AM"
+                        val h12 = when (val h = hourOfDay % 12) { 0 -> 12 else -> h }
+                        String.format(Locale.US, "%02d:%02d %s", h12, minute, amPm)
+                    }
+                },
+                initHour,
+                initMinute,
+                false,
+            ).show()
+        } catch (_: Exception) {
+            val amPm = if (initHour >= 12) "PM" else "AM"
+            val h12 = when (val h = initHour % 12) { 0 -> 12 else -> h }
+            timeText = String.format(Locale.US, "%02d:%02d %s", h12, initMinute, amPm)
+        }
     }
 
     fun openDatePicker(initialIso: String, onPicked: (String) -> Unit) {
@@ -126,20 +139,29 @@ fun AddEditMedicationScreen(
         } else {
             Calendar.getInstance()
         }
-        DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                val pickedCal = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                }
-                onPicked(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(pickedCal.time))
-            },
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH),
-            cal.get(Calendar.DAY_OF_MONTH),
-        ).show()
+        try {
+            DatePickerDialog(
+                context,
+                { _, year, month, dayOfMonth ->
+                    val pickedCal = Calendar.getInstance().apply {
+                        set(Calendar.YEAR, year)
+                        set(Calendar.MONTH, month)
+                        set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    }
+                    val formatted = try {
+                        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(pickedCal.time)
+                    } catch (_: Exception) {
+                        String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth)
+                    }
+                    onPicked(formatted)
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH),
+            ).show()
+        } catch (_: Exception) {
+            onPicked(MedicationRepository.todayIsoDate())
+        }
     }
 
     val instructionPresets = listOf("Before food", "After food", "With lunch", "With water", "At bedtime")

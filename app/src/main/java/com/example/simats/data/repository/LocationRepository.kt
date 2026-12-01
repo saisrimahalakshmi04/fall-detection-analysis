@@ -142,7 +142,12 @@ class LocationRepository {
             ""
         }
         val timeFormatted = if (snapshot != null) {
-            SimpleDateFormat("h:mm:ss a", Locale.ENGLISH).format(Date(snapshot.timestampMillis))
+            try {
+                val pattern = "h:mm:ss a".replace("j", "h").replace("J", "H")
+                SimpleDateFormat(pattern, Locale.ENGLISH).format(Date(snapshot.timestampMillis))
+            } catch (_: Exception) {
+                "Just now"
+            }
         } else {
             ""
         }

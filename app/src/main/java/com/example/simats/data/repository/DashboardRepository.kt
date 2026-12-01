@@ -45,8 +45,13 @@ class DashboardRepository(
 
     companion object {
         private fun getCurrentDateFormatted(): String {
-            val sdf = SimpleDateFormat("EEEE, d MMMM", Locale.ENGLISH)
-            return sdf.format(Date()).uppercase()
+            return try {
+                val pattern = "EEEE, d MMMM".replace("j", "h").replace("J", "H")
+                val sdf = SimpleDateFormat(pattern, Locale.ENGLISH)
+                sdf.format(Date()).uppercase()
+            } catch (_: Exception) {
+                "TODAY"
+            }
         }
 
         private var currentSummary = HealthSummary(
@@ -75,7 +80,7 @@ class DashboardRepository(
         return updated
     }
 
-    suspend fun loadSavedVitals(email: String) {
+    suspend fun loadSavedVitals(email: String): Boolean {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }
         val dynamicName = LoggedInUser.name.ifBlank {
             ProfileRepository.getCurrentProfile().fullName.ifBlank { "Eleanor" }
@@ -112,8 +117,10 @@ class DashboardRepository(
         }
 
         // 2. Fetch from backend asynchronously
-        if (userEmail.isNotBlank()) {
+        return if (userEmail.isNotBlank()) {
             fetchVitalsFromBackend(userEmail)
+        } else {
+            true
         }
     }
 
@@ -255,67 +262,80 @@ class DashboardRepository(
                     }
                     val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
-                    for (base in BackendConfig.BASE_URLS) {
+                    for (base in BackendConfig.getPreferredBaseUrls()) {
                         try {
                             val req = Request.Builder()
                                 .url("$base/dashboard/dashboard_update.php")
                                 .addHeader("ngrok-skip-browser-warning", "true")
                                 .post(body)
                                 .build()
-                            client.newCall(req).execute().close()
-                            break
-                        } catch (_: Exception) {}
+                            client.newCall(req).execute().use { resp ->
+                                if (resp.isSuccessful) {
+                                    BackendConfig.markUrlWorking(base)
+                                    return@withContext
+                                } else {
+                                    BackendConfig.markUrlFailed(base)
+                                }
+                            }
+                        } catch (_: Exception) {
+                            BackendConfig.markUrlFailed(base)
+                        }
                     }
                 } catch (_: Exception) {}
             }
         }
     }
 
-    private suspend fun fetchVitalsFromBackend(email: String) {
-        withContext(Dispatchers.IO) {
-            try {
-                for (base in BackendConfig.BASE_URLS) {
-                    try {
-                        val req = Request.Builder()
-                            .url("$base/dashboard/dashboard_fetch.php?email=$email")
-                            .addHeader("ngrok-skip-browser-warning", "true")
-                            .get()
-                            .build()
-                        client.newCall(req).execute().use { resp ->
-                            if (resp.isSuccessful) {
-                                val bodyStr = resp.body?.string().orEmpty()
-                                val obj = JSONObject(bodyStr)
-                                if (obj.optBoolean("success", false)) {
-                                    val vitals = obj.optJSONObject("vitals")
-                                    if (vitals != null) {
-                                        val status = vitals.optString("safety_status", currentSummary.safetyStatus)
-                                        val headline = vitals.optString("safety_headline", currentSummary.safetyHeadline)
-                                        val subtext = vitals.optString("safety_subtext", currentSummary.safetySubtext)
-                                        val monActive = vitals.optInt("monitoring_active", 1) == 1
-                                        val hr = vitals.optString("heart_rate", currentSummary.heartRate)
-                                        val hrStatus = vitals.optString("heart_rate_status", currentSummary.heartRateStatus)
-                                        val ox = vitals.optString("blood_oxygen", currentSummary.bloodOxygen)
-                                        val oxStatus = vitals.optString("blood_oxygen_status", currentSummary.bloodOxygenStatus)
+    private suspend fun fetchVitalsFromBackend(email: String): Boolean {
+        return withContext(Dispatchers.IO) {
+            val encoded = try { java.net.URLEncoder.encode(email, "UTF-8") } catch (_: Exception) { email }
+            for (base in BackendConfig.getPreferredBaseUrls()) {
+                try {
+                    val req = Request.Builder()
+                        .url("$base/dashboard/dashboard_fetch.php?email=$encoded")
+                        .addHeader("ngrok-skip-browser-warning", "true")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            BackendConfig.markUrlWorking(base)
+                            val bodyStr = resp.body?.string().orEmpty()
+                            val obj = JSONObject(bodyStr)
+                            if (obj.optBoolean("success", false)) {
+                                val vitals = obj.optJSONObject("vitals")
+                                if (vitals != null) {
+                                    val status = vitals.optString("safety_status", currentSummary.safetyStatus)
+                                    val headline = vitals.optString("safety_headline", currentSummary.safetyHeadline)
+                                    val subtext = vitals.optString("safety_subtext", currentSummary.safetySubtext)
+                                    val monActive = vitals.optInt("monitoring_active", 1) == 1
+                                    val hr = vitals.optString("heart_rate", currentSummary.heartRate)
+                                    val hrStatus = vitals.optString("heart_rate_status", currentSummary.heartRateStatus)
+                                    val ox = vitals.optString("blood_oxygen", currentSummary.bloodOxygen)
+                                    val oxStatus = vitals.optString("blood_oxygen_status", currentSummary.bloodOxygenStatus)
 
-                                        val updated = currentSummary.copy(
-                                            safetyStatus = status,
-                                            safetyHeadline = headline,
-                                            safetySubtext = subtext,
-                                            isMonitoringActive = monActive,
-                                            heartRate = hr,
-                                            heartRateStatus = hrStatus,
-                                            bloodOxygen = ox,
-                                            bloodOxygenStatus = oxStatus,
-                                        )
-                                        updateSummary(updated)
-                                        return@withContext
-                                    }
+                                    val updated = currentSummary.copy(
+                                        safetyStatus = status,
+                                        safetyHeadline = headline,
+                                        safetySubtext = subtext,
+                                        isMonitoringActive = monActive,
+                                        heartRate = hr,
+                                        heartRateStatus = hrStatus,
+                                        bloodOxygen = ox,
+                                        bloodOxygenStatus = oxStatus,
+                                    )
+                                    updateSummary(updated)
+                                    return@withContext true
                                 }
                             }
+                        } else {
+                            BackendConfig.markUrlFailed(base)
                         }
-                    } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {
+                    BackendConfig.markUrlFailed(base)
                 }
-            } catch (_: Exception) {}
+            }
+            false
         }
     }
 }

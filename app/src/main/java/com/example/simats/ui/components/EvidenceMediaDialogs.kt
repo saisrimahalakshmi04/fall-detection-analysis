@@ -68,21 +68,31 @@ import androidx.media3.ui.PlayerView
 import com.example.simats.data.repository.FallEvidenceManager
 import com.example.simats.ui.theme.PrimaryBlue
 import com.example.simats.ui.theme.PulseTeal
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.Locale
 
 private const val PLAYER_TAG = "IncidentVideoPlayer"
+private val imageMemoryCache = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+private val imageHttpClient = OkHttpClient()
 
 @Composable
 fun CapturedPhotoImage(
-    photoPath: String?,
+    photoPath: String? = null,
+    photoUrl: String? = null,
     contentDescription: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val bitmap = remember(photoPath) {
+    var remoteBitmap by remember(photoUrl) {
+        mutableStateOf(photoUrl?.let { imageMemoryCache[it] })
+    }
+    var isLoadingRemote by remember(photoUrl) { mutableStateOf(false) }
+
+    val localBitmap = remember(photoPath) {
         if (photoPath.isNullOrBlank()) {
             null
         } else {
@@ -99,19 +109,60 @@ fun CapturedPhotoImage(
         }
     }
 
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier,
-        )
+    LaunchedEffect(photoUrl) {
+        if (localBitmap == null && !photoUrl.isNullOrBlank() && remoteBitmap == null) {
+            isLoadingRemote = true
+            withContext(Dispatchers.IO) {
+                try {
+                    val req = okhttp3.Request.Builder()
+                        .url(photoUrl)
+                        .addHeader("ngrok-skip-browser-warning", "true")
+                        .get()
+                        .build()
+                    imageHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val bytes = resp.body?.bytes()
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                if (bmp != null) {
+                                    imageMemoryCache[photoUrl] = bmp
+                                    remoteBitmap = bmp
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    isLoadingRemote = false
+                }
+            }
+        }
+    }
+
+    val finalBitmap = localBitmap ?: remoteBitmap
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (finalBitmap != null) {
+            Image(
+                bitmap = finalBitmap,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (isLoadingRemote) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                color = PulseTeal,
+                strokeWidth = 2.dp,
+            )
+        }
     }
 }
 
 @Composable
 fun FullScreenPhotoDialog(
-    photoPath: String,
+    photoPath: String? = null,
+    photoUrl: String? = null,
     title: String,
     subtitle: String = "",
     onDismiss: () -> Unit,
@@ -176,6 +227,7 @@ fun FullScreenPhotoDialog(
                 ) {
                     CapturedPhotoImage(
                         photoPath = photoPath,
+                        photoUrl = photoUrl,
                         contentDescription = title,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

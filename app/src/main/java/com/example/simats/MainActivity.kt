@@ -1,10 +1,16 @@
 package com.example.simats
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -12,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.example.simats.data.notifications.FcmTokenManager
 import com.example.simats.data.notifications.MedicationReminderScheduler
+import com.example.simats.data.repository.CctvRepository
 import com.example.simats.data.repository.ContactsRepository
 import com.example.simats.data.repository.DashboardRepository
 import com.example.simats.data.repository.EmergencyRepository
@@ -21,6 +29,8 @@ import com.example.simats.data.repository.MedicationRepository
 import com.example.simats.data.repository.NotificationsRepository
 import com.example.simats.data.repository.ProfileRepository
 import com.example.simats.data.repository.SessionManager
+import com.example.simats.data.safezone.SafeZoneRepository
+import com.example.simats.ui.safezone.SafeZoneMonitoringScreen
 import com.example.simats.ui.analysis.AiAnalysisScreen
 import com.example.simats.ui.analytics_reports.DetectionAnalyticsScreen
 import com.example.simats.ui.auth.LoggedInUser
@@ -92,6 +102,7 @@ enum class AppScreen {
     SETTINGS_PREFERENCES,
     USER_PROFILE,
     HELP_SUPPORT,
+    SAFE_ZONE_MONITORING,
 }
 
 class MainActivity : ComponentActivity() {
@@ -110,6 +121,16 @@ class MainActivity : ComponentActivity() {
                 val medicationViewModel = remember { MedicationViewModel(medicationRepo) }
                 val historyRepo = remember { HistoryRepository(sessionManager) }
                 val notificationsRepo = remember { NotificationsRepository(sessionManager) }
+                val cctvRepo = remember { CctvRepository(sessionManager) }
+                val safeZoneRepo = remember { SafeZoneRepository(sessionManager) }
+                val liveMonitoringViewModel = remember {
+                    com.example.simats.ui.monitoring.LiveMonitoringViewModel(
+                        dashboardRepository = dashboardRepo,
+                        historyRepository = historyRepo,
+                        notificationsRepository = notificationsRepo,
+                        cctvRepository = cctvRepo,
+                    )
+                }
 
                 var isCheckingSession by remember { mutableStateOf(true) }
                 var currentScreen by remember { mutableStateOf(AppScreen.SPLASH) }
@@ -182,7 +203,8 @@ class MainActivity : ComponentActivity() {
                             AppScreen.MEDICATION_REMINDERS,
                             AppScreen.AI_RISK_PREDICTION,
                             AppScreen.SAFETY_TIPS,
-                            AppScreen.DEVICE_CONNECTION -> {
+                            AppScreen.DEVICE_CONNECTION,
+                            AppScreen.SAFE_ZONE_MONITORING -> {
                                 currentScreen = AppScreen.HOME_DASHBOARD
                             }
                             AppScreen.REGISTER,
@@ -238,13 +260,37 @@ class MainActivity : ComponentActivity() {
                             medicationRepo.loadMedications(session.userEmail)
                             historyRepo.loadHistory(session.userEmail)
                             notificationsRepo.loadNotifications(session.userEmail)
+                            cctvRepo.loadCameras(session.userEmail)
+                            safeZoneRepo.loadSafeZoneData(session.userEmail)
                         } catch (_: Exception) {}
 
-                        currentScreen = AppScreen.HOME_DASHBOARD
+                        // Sync FCM token with backend
+                        FcmTokenManager.syncTokenIfLoggedIn(applicationContext, session.userEmail)
+
+                        val notifTarget = intent?.getStringExtra("navigate_to")
+                        currentScreen = when (notifTarget) {
+                            "safe_zone" -> AppScreen.SAFE_ZONE_MONITORING
+                            "fall_history" -> AppScreen.FALL_HISTORY
+                            "notifications" -> AppScreen.NOTIFICATIONS
+                            "emergency" -> AppScreen.EMERGENCY_ALERT
+                            else -> AppScreen.HOME_DASHBOARD
+                        }
                     } else {
                         currentScreen = AppScreen.LOGIN
                     }
                     isCheckingSession = false
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val notifLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission(),
+                        onResult = {},
+                    )
+                    LaunchedEffect(Unit) {
+                        if (ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
                 }
 
                 if (isCheckingSession) {
@@ -285,6 +331,8 @@ class MainActivity : ComponentActivity() {
                                     medicationRepo.loadMedications(session.userEmail)
                                     historyRepo.loadHistory(session.userEmail)
                                     notificationsRepo.loadNotifications(session.userEmail)
+                                    cctvRepo.loadCameras(session.userEmail)
+                                    safeZoneRepo.loadSafeZoneData(session.userEmail)
                                 }
                                 navigateTo(AppScreen.HOME_DASHBOARD)
                             }
@@ -374,10 +422,14 @@ class MainActivity : ComponentActivity() {
                                 onNavigateSosConfirmation = {
                                     navigateTo(AppScreen.SOS_CONFIRMATION)
                                 },
+                                onNavigateSafeZone = {
+                                    navigateTo(AppScreen.SAFE_ZONE_MONITORING)
+                                },
                             )
                         }
                         AppScreen.LIVE_MONITORING -> {
                             LiveMonitoringScreen(
+                                viewModel = liveMonitoringViewModel,
                                 onNavigateBack = {
                                     navigateBack()
                                 },
@@ -671,6 +723,7 @@ class MainActivity : ComponentActivity() {
                                         MedicationRepository.clearInMemoryCache()
                                         ContactsRepository.clearInMemoryCache()
                                         HistoryRepository.clearInMemoryCache()
+                                        CctvRepository.clearInMemoryCache()
                                         EmergencyRepository.clearActiveIncident()
                                         sessionManager.clearSession()
                                         LoggedInUser.name = ""
@@ -703,6 +756,7 @@ class MainActivity : ComponentActivity() {
                                         MedicationRepository.clearInMemoryCache()
                                         ContactsRepository.clearInMemoryCache()
                                         HistoryRepository.clearInMemoryCache()
+                                        CctvRepository.clearInMemoryCache()
                                         EmergencyRepository.clearActiveIncident()
                                         sessionManager.clearSession()
                                         LoggedInUser.name = ""
@@ -721,6 +775,13 @@ class MainActivity : ComponentActivity() {
                                     navigateTo(AppScreen.HOME_DASHBOARD)
                                 },
                                 onBottomTabSelected = ::navigateToTab,
+                            )
+                        }
+                        AppScreen.SAFE_ZONE_MONITORING -> {
+                            SafeZoneMonitoringScreen(
+                                onNavigateBack = {
+                                    navigateBack()
+                                },
                             )
                         }
                     }

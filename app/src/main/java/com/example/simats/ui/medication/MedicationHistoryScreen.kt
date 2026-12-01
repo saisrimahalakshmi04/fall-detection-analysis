@@ -74,20 +74,29 @@ fun MedicationHistoryScreen(
 
     fun openDatePicker(initialIso: String, onPicked: (String) -> Unit) {
         val cal = MedicationRepository.parseIsoToCalendar(initialIso)
-        DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                val picked = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                }
-                onPicked(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(picked.time))
-            },
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH),
-            cal.get(Calendar.DAY_OF_MONTH),
-        ).show()
+        try {
+            DatePickerDialog(
+                context,
+                { _, year, month, dayOfMonth ->
+                    val picked = Calendar.getInstance().apply {
+                        set(Calendar.YEAR, year)
+                        set(Calendar.MONTH, month)
+                        set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    }
+                    val formatted = try {
+                        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(picked.time)
+                    } catch (_: Exception) {
+                        String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth)
+                    }
+                    onPicked(formatted)
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH),
+            ).show()
+        } catch (_: Exception) {
+            onPicked(MedicationRepository.todayIsoDate())
+        }
     }
 
     val takenCount = records.count { it.status == DoseStatus.TAKEN }

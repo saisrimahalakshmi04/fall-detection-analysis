@@ -104,7 +104,12 @@ class EmergencyRepository {
         val firstName = fullName.substringBefore(" ").ifBlank { fullName }
         val room = incident?.roomName?.ifBlank { "Camera" } ?: "Living room"
         val detectedAt = incident?.detectedAt?.ifBlank { null }
-            ?: SimpleDateFormat("dd MMM yyyy · h:mm:ss a", Locale.ENGLISH).format(Date())
+            ?: try {
+                val pattern = "dd MMM yyyy · h:mm:ss a".replace("j", "h").replace("J", "H")
+                SimpleDateFormat(pattern, Locale.ENGLISH).format(Date())
+            } catch (_: Exception) {
+                "Just now"
+            }
         val isSim = incident?.isSimulated == true
 
         return EmergencyAlertData(

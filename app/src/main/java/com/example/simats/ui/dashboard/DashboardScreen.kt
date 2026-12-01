@@ -62,6 +62,7 @@ import com.example.simats.ui.components.ClockHistoryIcon
 import com.example.simats.ui.components.DiamondHeartIcon
 import com.example.simats.ui.components.EcgPulseIcon
 import com.example.simats.ui.components.HomeIcon
+import com.example.simats.ui.components.LocationPinIcon
 import com.example.simats.ui.components.PeopleCareIcon
 import com.example.simats.ui.components.PillIcon
 import com.example.simats.ui.components.SirenAlertIcon
@@ -91,6 +92,7 @@ fun DashboardScreen(
     onNavigateMedication: () -> Unit = {},
     onNavigateContacts: () -> Unit = {},
     onNavigateSosConfirmation: () -> Unit = {},
+    onNavigateSafeZone: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val summary = uiState.healthSummary
@@ -101,7 +103,12 @@ fun DashboardScreen(
     }
 
     val dynamicDate = remember {
-        SimpleDateFormat("EEEE, d MMMM", Locale.ENGLISH).format(Date()).uppercase()
+        try {
+            val pattern = "EEEE, d MMMM".replace("j", "h").replace("J", "H")
+            SimpleDateFormat(pattern, Locale.ENGLISH).format(Date()).uppercase()
+        } catch (_: Exception) {
+            "TODAY"
+        }
     }
 
     // Dialog state
@@ -197,6 +204,37 @@ fun DashboardScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (uiState.errorMessage != null) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.clearErrorMessage() },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFEF3C7),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = uiState.errorMessage ?: "",
+                            fontSize = 11.sp,
+                            color = Color(0xFF92400E),
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "✕",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFB45309),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
                     }
                 }
             }
@@ -390,6 +428,125 @@ fun DashboardScreen(
                         icon = { BarChartIcon(modifier = Modifier.size(20.dp), color = PrimaryBlue) },
                         onClick = onNavigateReports,
                         modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            // Safe Zone Monitoring Feature Card
+            val safeZoneState by com.example.simats.data.safezone.SafeZoneRepository.dashboardStateFlow.collectAsState()
+            val safeZoneStatus by com.example.simats.data.safezone.SafeZoneRepository.statusFlow.collectAsState()
+            val safeZoneConfig by com.example.simats.data.safezone.SafeZoneRepository.configFlow.collectAsState()
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onNavigateSafeZone() },
+                shape = RoundedCornerShape(16.dp),
+                color = when (safeZoneStatus) {
+                    com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE -> Color(0xFFFEF2F2)
+                    com.example.simats.data.safezone.SafeZoneStatus.SAFE -> Color(0xFFF0FDF4)
+                    else -> Color.White
+                },
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    when (safeZoneStatus) {
+                        com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE -> Color(0xFFFECACA)
+                        com.example.simats.data.safezone.SafeZoneStatus.SAFE -> Color(0xFFBBF7D0)
+                        else -> Color(0xFFE2E8F0)
+                    },
+                ),
+                shadowElevation = 2.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = when (safeZoneStatus) {
+                                com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE -> Color(0xFFDC2626)
+                                com.example.simats.data.safezone.SafeZoneStatus.SAFE -> Color(0xFF16A34A)
+                                else -> Color(0xFFE0F2FE)
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (safeZoneStatus == com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE) {
+                                    SirenAlertIcon(modifier = Modifier.size(20.dp), color = Color.White)
+                                } else {
+                                    LocationPinIcon(
+                                        modifier = Modifier.size(20.dp),
+                                        color = if (safeZoneStatus == com.example.simats.data.safezone.SafeZoneStatus.SAFE) Color.White else PrimaryBlue,
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Safe Zone Monitoring",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = when (safeZoneStatus) {
+                                        com.example.simats.data.safezone.SafeZoneStatus.SAFE -> Color(0xFFDCFCE7)
+                                        com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE -> Color(0xFFFEE2E2)
+                                        else -> Color(0xFFF1F5F9)
+                                    },
+                                ) {
+                                    Text(
+                                        text = when (safeZoneStatus) {
+                                            com.example.simats.data.safezone.SafeZoneStatus.SAFE -> "SAFE"
+                                            com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE -> "OUTSIDE"
+                                            com.example.simats.data.safezone.SafeZoneStatus.DISABLED -> "OFF"
+                                            com.example.simats.data.safezone.SafeZoneStatus.UNCONFIGURED -> "SET UP"
+                                        },
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when (safeZoneStatus) {
+                                            com.example.simats.data.safezone.SafeZoneStatus.SAFE -> Color(0xFF16A34A)
+                                            com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE -> Color(0xFFDC2626)
+                                            else -> TextSecondary
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = when (safeZoneStatus) {
+                                    com.example.simats.data.safezone.SafeZoneStatus.SAFE ->
+                                        "Inside ${safeZoneConfig?.name ?: "Safe Zone"} (${safeZoneState.distanceFromCenterMeters.toInt()}m from center)"
+                                    com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE ->
+                                        "Warning! Outside zone (${safeZoneState.distanceFromBoundaryMeters.toInt()}m outside)"
+                                    com.example.simats.data.safezone.SafeZoneStatus.DISABLED ->
+                                        "Monitoring paused · Tap to manage"
+                                    com.example.simats.data.safezone.SafeZoneStatus.UNCONFIGURED ->
+                                        "Define your safe boundary & alerts"
+                                },
+                                fontSize = 12.sp,
+                                color = if (safeZoneStatus == com.example.simats.data.safezone.SafeZoneStatus.OUTSIDE_SAFE_ZONE) Color(0xFFDC2626) else TextSecondary,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Open ›",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue,
                     )
                 }
             }

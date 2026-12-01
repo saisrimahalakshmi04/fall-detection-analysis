@@ -106,6 +106,13 @@ class LoginViewModel(
                     }
                 } catch (_: Exception) {}
 
+                try {
+                    val ctx = com.example.simats.data.notifications.MedicationReminderScheduler.getAppContext()
+                    if (ctx != null) {
+                        com.example.simats.data.notifications.FcmTokenManager.syncTokenIfLoggedIn(ctx, email)
+                    }
+                } catch (_: Exception) {}
+
                 onSuccess()
             }
         }

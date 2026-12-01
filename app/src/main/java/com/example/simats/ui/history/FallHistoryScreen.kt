@@ -397,7 +397,7 @@ fun FallHistoryScreen(
                                         lineHeight = 16.sp,
                                     )
 
-                                    val hasPhoto = !event.photoPath.isNullOrBlank() && File(event.photoPath).exists()
+                                    val hasPhoto = (!event.photoPath.isNullOrBlank() && File(event.photoPath).exists()) || !event.photoUrl.isNullOrBlank()
                                     val hasVideo = remember(event.incidentId, event.videoPath, event.videoUrl) {
                                         HistoryRepository.resolveVerifiedVideoForEvent(event) != null
                                     }
@@ -560,7 +560,7 @@ fun FallHistoryScreen(
                     }
 
                     // Actual Captured Fall Photo & Video Evidence (Authorized Caregiver Viewer)
-                    val photoExists = !event.photoPath.isNullOrBlank() && File(event.photoPath).exists()
+                    val photoExists = (!event.photoPath.isNullOrBlank() && File(event.photoPath).exists()) || !event.photoUrl.isNullOrBlank()
                     val playableVideo = remember(event.incidentId, event.videoPath, event.videoUrl) {
                         HistoryRepository.resolveVerifiedVideoForEvent(event)
                     }
@@ -570,6 +570,7 @@ fun FallHistoryScreen(
                             Text(text = "Captured Fall Photograph (tap to enlarge)", fontSize = 12.sp, color = TextSecondary)
                             CapturedPhotoImage(
                                 photoPath = event.photoPath,
+                                photoUrl = event.photoUrl,
                                 contentDescription = "Incident photo",
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -675,6 +676,40 @@ fun FallHistoryScreen(
                                 .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(10.dp))
                                 .padding(12.dp),
                         )
+                    }
+
+                    // Quick Caregiver Actions: Acknowledge & Resolve
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.acknowledgeEvent(event.id, event.incidentId)
+                                selectedEventForEdit = null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFEF3C7)),
+                        ) {
+                            Text(text = "Acknowledge", color = Color(0xFFB45309), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        Button(
+                            onClick = {
+                                viewModel.resolveEvent(event.id, event.incidentId)
+                                selectedEventForEdit = null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDCFCE7)),
+                        ) {
+                            Text(text = "Resolve", color = PulseTeal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     // Delete button
@@ -856,9 +891,10 @@ fun FallHistoryScreen(
     }
 
     val photoEvent = fullScreenPhotoEvent
-    if (photoEvent != null && !photoEvent.photoPath.isNullOrBlank()) {
+    if (photoEvent != null && (!photoEvent.photoPath.isNullOrBlank() || !photoEvent.photoUrl.isNullOrBlank())) {
         FullScreenPhotoDialog(
             photoPath = photoEvent.photoPath,
+            photoUrl = photoEvent.photoUrl,
             title = "Fall Photo · ${photoEvent.personName.ifBlank { "Incident" }}",
             subtitle = "${photoEvent.incidentId} · ${photoEvent.dateString}",
             onDismiss = { fullScreenPhotoEvent = null },

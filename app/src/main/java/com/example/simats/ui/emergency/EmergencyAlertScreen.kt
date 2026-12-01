@@ -118,10 +118,18 @@ fun EmergencyAlertScreen(
         if (!alertData.isRecordingVideo || alertData.isSimulated || !hasCameraPerm || targetIncidentId.isBlank()) {
             onDispose { }
         } else {
+            fun safeNow(): String {
+                return try {
+                    val pattern = "dd MMM yyyy · h:mm:ss a".replace("j", "h").replace("J", "H")
+                    SimpleDateFormat(pattern, Locale.ENGLISH).format(Date())
+                } catch (_: Exception) {
+                    "Just now"
+                }
+            }
             val mainExecutor = ContextCompat.getMainExecutor(context)
             var cameraProvider: ProcessCameraProvider? = null
             var activeRecording: Recording? = null
-            var recordingStartTime = SimpleDateFormat("dd MMM yyyy · h:mm:ss a", Locale.ENGLISH).format(Date())
+            var recordingStartTime = safeNow()
             val outFile = FallEvidenceManager.uniqueVideoFileForIncident(context, targetIncidentId)
             val stopHandler = android.os.Handler(android.os.Looper.getMainLooper())
             val stopRunnable = Runnable {
@@ -142,7 +150,7 @@ fun EmergencyAlertScreen(
                             provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
                             provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
                             else -> {
-                                val failTime = SimpleDateFormat("dd MMM yyyy · h:mm:ss a", Locale.ENGLISH).format(Date())
+                                val failTime = safeNow()
                                 viewModel.onPostFallVideoRecorded(targetIncidentId, null, recordingStartTime, failTime)
                                 return@addListener
                             }
@@ -158,10 +166,10 @@ fun EmergencyAlertScreen(
                             .start(mainExecutor) { event ->
                                 when (event) {
                                     is VideoRecordEvent.Start -> {
-                                        recordingStartTime = SimpleDateFormat("dd MMM yyyy · h:mm:ss a", Locale.ENGLISH).format(Date())
+                                        recordingStartTime = safeNow()
                                     }
                                     is VideoRecordEvent.Finalize -> {
-                                        val endTime = SimpleDateFormat("dd MMM yyyy · h:mm:ss a", Locale.ENGLISH).format(Date())
+                                        val endTime = safeNow()
                                         if (!event.hasError() &&
                                             FallEvidenceManager.verifyVideoBelongsToIncident(targetIncidentId, outFile.absolutePath).isValid
                                         ) {
@@ -176,7 +184,7 @@ fun EmergencyAlertScreen(
                         // Stop after 20 seconds post-fall detection
                         stopHandler.postDelayed(stopRunnable, 20_000L)
                     } catch (_: Exception) {
-                        val failTime = SimpleDateFormat("dd MMM yyyy · h:mm:ss a", Locale.ENGLISH).format(Date())
+                        val failTime = safeNow()
                         viewModel.onPostFallVideoRecorded(targetIncidentId, null, recordingStartTime, failTime)
                     }
                 },

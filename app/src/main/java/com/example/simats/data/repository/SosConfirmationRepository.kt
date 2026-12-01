@@ -103,7 +103,12 @@ class SosConfirmationRepository {
         val deliveredCount = caregiverRows.count { it.deliveryState == ContactDeliveryState.DELIVERED }
         val totalContacts = caregiverRows.size
         val timeDisplay = latestDispatch?.timestamp?.ifBlank { null }
-            ?: SimpleDateFormat("dd MMM yyyy, h:mm a", Locale.ENGLISH).format(Date())
+            ?: try {
+                val pattern = "dd MMM yyyy, h:mm a".replace("j", "h").replace("J", "H")
+                SimpleDateFormat(pattern, Locale.ENGLISH).format(Date())
+            } catch (_: Exception) {
+                "Just now"
+            }
         val alertRef = if (!latestDispatch?.sosAlertId.isNullOrBlank()) {
             "SOS #${latestDispatch?.sosAlertId} · $timeDisplay"
         } else {
@@ -139,6 +144,13 @@ class SosConfirmationRepository {
                 latestDispatch?.message ?: "Some contacts could not be reached. Please verify below.",
                 "Partial Delivery",
                 "Use the phone or contacts screen to reach any contact whose alert failed.",
+            )
+            latestDispatch != null && latestDispatch.sosAlertId.isNotBlank() && latestDispatch.deliveryStatus == "NOT_CONFIGURED" -> Quintuple(
+                "SOS Request Saved",
+                "Emergency alert recorded",
+                "SOS alert #${latestDispatch.sosAlertId} is saved to your account history. External SMS/push notification dispatch is not configured in this phase. In an emergency, always call local emergency services directly.",
+                "Saved",
+                "Saved to database at ${latestDispatch.locationText.ifBlank { "current location" }}. Automatic SMS/push delivery is scheduled for Phase 3/4.",
             )
             latestDispatch != null -> Quintuple(
                 "Alert could not be sent",

@@ -19,4 +19,6 @@ data class DashboardUiState(
     val isSendingSos: Boolean = false,
     val sosCooldownSeconds: Int = 0,
     val lastSosResult: SosDispatchResult? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
 )

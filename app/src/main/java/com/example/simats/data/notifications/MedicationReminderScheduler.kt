@@ -287,14 +287,22 @@ object MedicationReminderScheduler {
     }
 
     fun wasAlreadyNotifiedToday(context: Context, userEmail: String, medId: String): Boolean {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val today = try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        } catch (_: Exception) {
+            String.format(Locale.US, "%04d-%02d-%02d", Calendar.getInstance().get(Calendar.YEAR), Calendar.getInstance().get(Calendar.MONTH) + 1, Calendar.getInstance().get(Calendar.DAY_OF_MONTH))
+        }
         val key = "${KEY_NOTIFIED_PREFIX}${userEmail.lowercase(Locale.ROOT)}_${medId}_$today"
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getBoolean(key, false)
     }
 
     fun markNotifiedToday(context: Context, userEmail: String, medId: String) {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val today = try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        } catch (_: Exception) {
+            String.format(Locale.US, "%04d-%02d-%02d", Calendar.getInstance().get(Calendar.YEAR), Calendar.getInstance().get(Calendar.MONTH) + 1, Calendar.getInstance().get(Calendar.DAY_OF_MONTH))
+        }
         val key = "${KEY_NOTIFIED_PREFIX}${userEmail.lowercase(Locale.ROOT)}_${medId}_$today"
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(key, true).apply()
@@ -310,7 +318,11 @@ object MedicationReminderScheduler {
     ): Long? {
         val (hour24, minute) = parseHourMinute(timeText)
         val allowedDays = parseDaysSet(frequency, selectedDaysCsv)
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val isoFormat = try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        } catch (_: Exception) {
+            SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+        }
 
         val now = Calendar.getInstance()
         val candidate = Calendar.getInstance().apply {
@@ -369,7 +381,8 @@ object MedicationReminderScheduler {
         val patterns = listOf("h:mm a", "hh:mm a", "H:mm", "HH:mm")
         for (pattern in patterns) {
             try {
-                val sdf = SimpleDateFormat(pattern, Locale.US)
+                val cleanPattern = pattern.replace("j", "h").replace("J", "H")
+                val sdf = SimpleDateFormat(cleanPattern, Locale.US)
                 sdf.isLenient = true
                 val date = sdf.parse(clean)
                 if (date != null) {

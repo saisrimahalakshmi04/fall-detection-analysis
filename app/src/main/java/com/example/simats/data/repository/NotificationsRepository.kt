@@ -68,7 +68,12 @@ class NotificationsRepository(
     fun getNotificationsData(): NotificationsData {
         val list = _notificationsFlow.value
         val unread = list.count { !it.isRead }
-        val dateH = SimpleDateFormat("EEEE, d MMMM", Locale.ENGLISH).format(Date())
+        val dateH = try {
+            val pattern = "EEEE, d MMMM".replace("j", "h").replace("J", "H")
+            SimpleDateFormat(pattern, Locale.ENGLISH).format(Date())
+        } catch (_: Exception) {
+            "Today"
+        }
         val userName = LoggedInUser.name.ifBlank {
             ProfileRepository.getCurrentProfile().fullName.ifBlank { "User" }
         }
@@ -194,21 +199,23 @@ class NotificationsRepository(
 
     private suspend fun fetchFromBackend(email: String) {
         withContext(Dispatchers.IO) {
-            for (base in BackendConfig.BASE_URLS) {
+            val encoded = try { java.net.URLEncoder.encode(email, "UTF-8") } catch (_: Exception) { email }
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
-                        .url("$base/notifications/notifications_list.php?email=$email")
+                        .url("$base/notifications/notifications_list.php?email=$encoded")
                         .addHeader("ngrok-skip-browser-warning", "true")
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
+                            BackendConfig.markUrlWorking(base)
                             val body = resp.body?.string().orEmpty()
                             val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
                                 val notifs = obj.optJSONArray("notifications")
-                                if (notifs != null && notifs.length() > 0) {
-                                    val list = mutableListOf<NotificationItem>()
+                                val list = mutableListOf<NotificationItem>()
+                                if (notifs != null) {
                                     for (i in 0 until notifs.length()) {
                                         val n = notifs.getJSONObject(i)
                                         val typeStr = n.optString("tag_type", "EMERGENCY")
@@ -225,16 +232,18 @@ class NotificationsRepository(
                                             )
                                         )
                                     }
-                                    if (list.isNotEmpty()) {
-                                        _notificationsFlow.value = list
-                                        persist(email, list)
-                                        return@withContext
-                                    }
                                 }
+                                _notificationsFlow.value = list
+                                persist(email, list)
+                                return@withContext
                             }
+                        } else {
+                            BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    BackendConfig.markUrlFailed(base)
+                }
             }
         }
     }
@@ -263,16 +272,24 @@ class NotificationsRepository(
                 }
                 val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
-                for (base in BackendConfig.BASE_URLS) {
+                for (base in BackendConfig.getPreferredBaseUrls()) {
                     try {
                         val req = Request.Builder()
                             .url("$base/notifications/notifications_action.php")
                             .addHeader("ngrok-skip-browser-warning", "true")
                             .post(body)
                             .build()
-                        client.newCall(req).execute().close()
-                        break
-                    } catch (_: Exception) {}
+                        client.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                BackendConfig.markUrlWorking(base)
+                                return@withContext
+                            } else {
+                                BackendConfig.markUrlFailed(base)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        BackendConfig.markUrlFailed(base)
+                    }
                 }
             } catch (_: Exception) {}
         }

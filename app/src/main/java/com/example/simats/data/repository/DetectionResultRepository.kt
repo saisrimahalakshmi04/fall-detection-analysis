@@ -37,7 +37,12 @@ class DetectionResultRepository {
                 ProfileRepository.getCurrentProfile().fullName.ifBlank { "User" }
             }
             val address = ProfileRepository.getCurrentProfile().homeAddress.ifBlank { "Home monitoring camera" }
-            val timeStr = SimpleDateFormat("h:mm:ss a", Locale.ENGLISH).format(Date())
+            val timeStr = try {
+                val pattern = "h:mm:ss a".replace("j", "h").replace("J", "H")
+                SimpleDateFormat(pattern, Locale.ENGLISH).format(Date())
+            } catch (_: Exception) {
+                "just now"
+            }
             val eventCode = "FD-${(System.currentTimeMillis() % 10000).toString().padStart(4, '0')}"
 
             _latestResultFlow.value = DetectionResultData(

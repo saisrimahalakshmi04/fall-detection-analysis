@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+cctv_service/hls_streams/*
+cctv_service/evidence/*
+*.pt

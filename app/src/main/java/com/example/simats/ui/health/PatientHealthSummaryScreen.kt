@@ -77,13 +77,9 @@ fun PatientHealthSummaryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        BackgroundStart,
-                        BackgroundMiddle,
-                        BackgroundEnd,
-                    ),
-                ),
+                Brush.verticalGradient(
+                    colors = listOf(BackgroundStart, BackgroundMiddle, BackgroundEnd)
+                )
             )
             .systemBarsPadding(),
     ) {
@@ -596,7 +592,7 @@ private fun NavBarItem(
 
 @Preview(showBackground = true)
 @Composable
-fun PatientHealthSummaryScreenPreview() {
+fun PatientHealthSummaryScreenProvider() {
     FallTheme {
         PatientHealthSummaryScreen()
     }

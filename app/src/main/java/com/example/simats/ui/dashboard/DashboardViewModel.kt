@@ -55,10 +55,21 @@ class DashboardViewModel(
     fun refreshData() {
         val email = ProfileRepository.getCurrentProfile().email
         viewModelScope.launch {
-            dashboardRepository.loadSavedVitals(email)
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val vitalsOk = dashboardRepository.loadSavedVitals(email)
             contactsRepository.loadContacts(email)
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = if (!vitalsOk && email.isNotBlank()) "Unable to reach server. Showing latest cached status." else null,
+                )
+            }
         }
         syncCooldownTicker()
+    }
+
+    fun clearErrorMessage() {
+        _uiState.update { it.copy(errorMessage = null) }
     }
 
     fun onTabSelected(tab: DashboardTab) {

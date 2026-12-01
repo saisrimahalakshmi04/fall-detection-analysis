@@ -185,20 +185,29 @@ class MedicationRepository(
             _globalRemindersEnabledFlow.value = true
         }
 
+        fun createSafeSimpleDateFormat(pattern: String, locale: Locale = Locale.US): SimpleDateFormat {
+            val cleanPattern = pattern.replace("j", "h").replace("J", "H")
+            return try {
+                SimpleDateFormat(cleanPattern, locale)
+            } catch (_: Exception) {
+                SimpleDateFormat("yyyy-MM-dd", locale)
+            }
+        }
+
         fun todayIsoDate(): String {
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            return createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         }
 
         fun yesterdayIsoDate(): String {
             val cal = Calendar.getInstance()
             cal.add(Calendar.DAY_OF_MONTH, -1)
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            return createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
         }
 
         fun daysAgoIsoDate(days: Int): String {
             val cal = Calendar.getInstance()
             cal.add(Calendar.DAY_OF_MONTH, -days)
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            return createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
         }
 
         fun mondayOfWeekFor(isoDate: String): String {
@@ -209,29 +218,29 @@ class MedicationRepository(
                 else -> Calendar.MONDAY - dow
             }
             cal.add(Calendar.DAY_OF_MONTH, diffToMonday)
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            return createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
         }
 
         fun shiftIsoDate(isoDate: String, daysDelta: Int): String {
             val cal = parseIsoToCalendar(isoDate)
             cal.add(Calendar.DAY_OF_MONTH, daysDelta)
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            return createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
         }
 
         fun shiftIsoMonth(isoDate: String, monthsDelta: Int): String {
             val cal = parseIsoToCalendar(isoDate)
             cal.add(Calendar.MONTH, monthsDelta)
-            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            return createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
         }
 
         fun formatMonthYear(isoDate: String): String {
             val cal = parseIsoToCalendar(isoDate)
-            return SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(cal.time)
+            return createSafeSimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(cal.time)
         }
 
         fun formatReadableDate(isoDate: String): String {
             val cal = parseIsoToCalendar(isoDate)
-            return SimpleDateFormat("EEE, d MMM yyyy", Locale.ENGLISH).format(cal.time)
+            return createSafeSimpleDateFormat("EEE, d MMM yyyy", Locale.ENGLISH).format(cal.time)
         }
 
         fun formatShortDayLabel(isoDate: String): String {
@@ -239,17 +248,17 @@ class MedicationRepository(
             if (isoDate == today) return "Today's schedule"
             if (isoDate == yesterdayIsoDate()) return "Yesterday's schedule"
             val cal = parseIsoToCalendar(isoDate)
-            return SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(cal.time) + " schedule"
+            return createSafeSimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(cal.time) + " schedule"
         }
 
         fun currentTimestampDisplay(): String {
-            return SimpleDateFormat("yyyy-MM-dd h:mm a", Locale.US).format(Date())
+            return createSafeSimpleDateFormat("yyyy-MM-dd h:mm a", Locale.US).format(Date())
         }
 
         fun parseIsoToCalendar(isoDate: String): Calendar {
             val cal = Calendar.getInstance()
             try {
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                val sdf = createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US)
                 sdf.isLenient = false
                 val parsed = sdf.parse(isoDate)
                 if (parsed != null) {
@@ -264,7 +273,7 @@ class MedicationRepository(
             val patterns = listOf("h:mm a", "hh:mm a", "H:mm", "HH:mm")
             for (pattern in patterns) {
                 try {
-                    val sdf = SimpleDateFormat(pattern, Locale.US)
+                    val sdf = createSafeSimpleDateFormat(pattern, Locale.US)
                     sdf.isLenient = true
                     val parsed = sdf.parse(clean)
                     if (parsed != null) {
@@ -318,7 +327,7 @@ class MedicationRepository(
         val today = todayIsoDate()
         val dayLetters = listOf("M", "T", "W", "T", "F", "S", "S")
         val cal = parseIsoToCalendar(weekStartIso)
-        val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val isoFmt = createSafeSimpleDateFormat("yyyy-MM-dd", Locale.US)
         val meds = _medicationsFlow.value
         val logsByDate = _doseLogsFlow.value.groupBy { it.date }
 
@@ -967,7 +976,7 @@ class MedicationRepository(
             } catch (_: Exception) {
                 email
             }
-            for (base in BackendConfig.BASE_URLS) {
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base/medication/medication_list.php?email=$encodedEmail")
@@ -976,6 +985,7 @@ class MedicationRepository(
                         .build()
                     client.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
+                            BackendConfig.markUrlWorking(base)
                             val body = resp.body?.string().orEmpty()
                             val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
@@ -1001,9 +1011,13 @@ class MedicationRepository(
                                 persistLocal(email)
                                 return@withContext
                             }
+                        } else {
+                            BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    BackendConfig.markUrlFailed(base)
+                }
             }
         }
     }
@@ -1026,7 +1040,7 @@ class MedicationRepository(
                 put("reminder_enabled", if (item.reminderEnabled) 1 else 0)
             }
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            for (base in BackendConfig.BASE_URLS) {
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base/medication/medication_save.php")
@@ -1035,6 +1049,7 @@ class MedicationRepository(
                         .build()
                     client.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
+                            BackendConfig.markUrlWorking(base)
                             val respObj = JSONObject(resp.body?.string().orEmpty())
                             if (respObj.optBoolean("success", false)) {
                                 val newId = respObj.optString("id")
@@ -1042,9 +1057,13 @@ class MedicationRepository(
                                     return@withContext newId
                                 }
                             }
+                        } else {
+                            BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    BackendConfig.markUrlFailed(base)
+                }
             }
             null
         }
@@ -1126,7 +1145,7 @@ class MedicationRepository(
 
     private fun postRawJsonToSave(json: JSONObject) {
         val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        for (base in BackendConfig.BASE_URLS) {
+        for (base in BackendConfig.getPreferredBaseUrls()) {
             try {
                 val req = Request.Builder()
                     .url("$base/medication/medication_save.php")
@@ -1134,9 +1153,16 @@ class MedicationRepository(
                     .post(body)
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) return
+                    if (resp.isSuccessful) {
+                        BackendConfig.markUrlWorking(base)
+                        return
+                    } else {
+                        BackendConfig.markUrlFailed(base)
+                    }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                BackendConfig.markUrlFailed(base)
+            }
         }
     }
 }

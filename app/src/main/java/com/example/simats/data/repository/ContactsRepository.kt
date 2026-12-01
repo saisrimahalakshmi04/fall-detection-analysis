@@ -160,7 +160,7 @@ class ContactsRepository(
                 userEmail
             }
             var lastError: String? = null
-            for (base in BackendConfig.BASE_URLS) {
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base/sos/contacts_fetch.php?email=$encodedEmail")
@@ -172,6 +172,7 @@ class ContactsRepository(
                             val body = resp.body?.string().orEmpty()
                             val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
+                                BackendConfig.markUrlWorking(base)
                                 val arr = obj.optJSONArray("contacts") ?: JSONArray()
                                 val parsed = parseContactsJson(arr.toString())
                                 _contactsFlow.value = parsed
@@ -185,6 +186,7 @@ class ContactsRepository(
                         }
                     }
                 } catch (e: Exception) {
+                    BackendConfig.markUrlFailed(base)
                     lastError = e.message ?: "Network error"
                 }
             }
@@ -203,7 +205,7 @@ class ContactsRepository(
                 userEmail
             }
             var lastError: String? = null
-            for (base in BackendConfig.BASE_URLS) {
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base/sos/sos_history.php?email=$encodedEmail")
@@ -215,6 +217,7 @@ class ContactsRepository(
                             val body = resp.body?.string().orEmpty()
                             val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
+                                BackendConfig.markUrlWorking(base)
                                 val arr = obj.optJSONArray("sos_history") ?: JSONArray()
                                 val parsed = parseSosHistoryJson(arr.toString())
                                 _sosHistoryFlow.value = parsed
@@ -226,6 +229,7 @@ class ContactsRepository(
                         }
                     }
                 } catch (e: Exception) {
+                    BackendConfig.markUrlFailed(base)
                     lastError = e.message ?: "Network error"
                 }
             }
@@ -402,7 +406,7 @@ class ContactsRepository(
                 }
 
                 val dispatchResult = SosDispatchResult(
-                    success = success && delivered > 0,
+                    success = success,
                     deliveryStatus = status,
                     message = msg,
                     sosAlertId = alertId,
@@ -434,7 +438,7 @@ class ContactsRepository(
         return withContext(Dispatchers.IO) {
             val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             var lastError: String? = null
-            for (base in BackendConfig.BASE_URLS) {
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base$path")
@@ -444,12 +448,14 @@ class ContactsRepository(
                     client.newCall(req).execute().use { resp ->
                         val raw = resp.body?.string().orEmpty()
                         if (resp.isSuccessful && raw.isNotBlank()) {
+                            BackendConfig.markUrlWorking(base)
                             return@withContext Result.success(JSONObject(raw))
                         } else {
                             lastError = "Server returned HTTP ${resp.code}"
                         }
                     }
                 } catch (e: Exception) {
+                    BackendConfig.markUrlFailed(base)
                     lastError = e.message ?: "Connection failed"
                 }
             }

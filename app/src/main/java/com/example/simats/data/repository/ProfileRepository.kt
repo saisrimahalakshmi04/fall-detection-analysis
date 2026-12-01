@@ -184,16 +184,11 @@ class ProfileRepository(
                     "application/json; charset=utf-8".toMediaType()
                 )
 
-                val endpoints = listOf(
-                    "https://purchase-blurt-circling.ngrok-free.dev/fall_backend/profile/profile_edit.php",
-                    "http://10.0.2.2/fall_backend/profile/profile_edit.php",
-                )
-
                 var backendSuccess = false
-                for (url in endpoints) {
+                for (base in BackendConfig.getPreferredBaseUrls()) {
                     try {
                         val request = Request.Builder()
-                            .url(url)
+                            .url("$base/profile/profile_edit.php")
                             .addHeader("ngrok-skip-browser-warning", "true")
                             .post(body)
                             .build()
@@ -203,13 +198,14 @@ class ProfileRepository(
                                 val respBody = response.body?.string().orEmpty()
                                 val obj = JSONObject(respBody)
                                 if (obj.optBoolean("success", false)) {
+                                    BackendConfig.markUrlWorking(base)
                                     backendSuccess = true
                                 }
                             }
                         }
                         if (backendSuccess) break
                     } catch (_: Exception) {
-                        // try next endpoint or fallback gracefully
+                        BackendConfig.markUrlFailed(base)
                     }
                 }
                 true
@@ -230,15 +226,10 @@ class ProfileRepository(
                     "application/json; charset=utf-8".toMediaType()
                 )
 
-                val endpoints = listOf(
-                    "https://purchase-blurt-circling.ngrok-free.dev/fall_backend/profile/profile_fetch.php",
-                    "http://10.0.2.2/fall_backend/profile/profile_fetch.php",
-                )
-
-                for (url in endpoints) {
+                for (base in BackendConfig.getPreferredBaseUrls()) {
                     try {
                         val request = Request.Builder()
-                            .url(url)
+                            .url("$base/profile/profile_fetch.php")
                             .addHeader("ngrok-skip-browser-warning", "true")
                             .post(body)
                             .build()
@@ -250,6 +241,7 @@ class ProfileRepository(
                                 if (obj.optBoolean("success", false)) {
                                     val userObj = obj.optJSONObject("profile")
                                     if (userObj != null) {
+                                        BackendConfig.markUrlWorking(base)
                                         val backendProfile = UserProfile(
                                             fullName = userObj.optString("fullname", currentProfile.fullName).ifBlank { currentProfile.fullName },
                                             phoneNumber = userObj.optString("phone", currentProfile.phoneNumber).ifBlank { currentProfile.phoneNumber },
@@ -265,7 +257,7 @@ class ProfileRepository(
                             }
                         }
                     } catch (_: Exception) {
-                        // try next endpoint
+                        BackendConfig.markUrlFailed(base)
                     }
                 }
                 null

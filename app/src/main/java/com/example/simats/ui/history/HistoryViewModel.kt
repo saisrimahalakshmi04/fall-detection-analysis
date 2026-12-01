@@ -9,6 +9,7 @@ import com.example.simats.data.repository.HistoryFilter
 import com.example.simats.data.repository.HistoryRepository
 import com.example.simats.data.repository.ProfileRepository
 import com.example.simats.data.repository.TimelineEvent
+import com.example.simats.ui.auth.LoggedInUser
 import com.example.simats.ui.dashboard.DashboardTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +57,12 @@ class HistoryViewModel(
 
     fun logNewEvent(location: String, status: String, details: String) {
         val email = ProfileRepository.getCurrentProfile().email
-        val timeStr = SimpleDateFormat("d MMM · h:mm a", Locale.ENGLISH).format(Date())
+        val timeStr = try {
+            val pattern = "d MMM · h:mm a".replace("j", "h").replace("J", "H")
+            SimpleDateFormat(pattern, Locale.ENGLISH).format(Date())
+        } catch (_: Exception) {
+            "Just now"
+        }
         val incidentId = FallEvidenceManager.generateIncidentId()
         val tagType = when (status.lowercase()) {
             "emergency" -> EventTagType.EMERGENCY
@@ -87,6 +93,29 @@ class HistoryViewModel(
         val email = ProfileRepository.getCurrentProfile().email
         viewModelScope.launch {
             repository.editEvent(email, id, status, details, location)
+        }
+    }
+
+    fun acknowledgeEvent(id: String, incidentId: String, ackBy: String = "") {
+        val email = ProfileRepository.getCurrentProfile().email
+        val caregiverName = ackBy.ifBlank { LoggedInUser.name.ifBlank { ProfileRepository.getCurrentProfile().fullName.ifBlank { "Caregiver" } } }
+        viewModelScope.launch {
+            repository.acknowledgeIncident(email, id, incidentId, caregiverName)
+        }
+    }
+
+    fun resolveEvent(id: String, incidentId: String, notes: String = "Incident confirmed resolved.") {
+        val email = ProfileRepository.getCurrentProfile().email
+        val caregiverName = LoggedInUser.name.ifBlank { ProfileRepository.getCurrentProfile().fullName.ifBlank { "Caregiver" } }
+        viewModelScope.launch {
+            repository.resolveIncident(email, id, incidentId, caregiverName, notes)
+        }
+    }
+
+    fun dismissEvent(id: String, incidentId: String, notes: String = "Dismissed by caregiver.") {
+        val email = ProfileRepository.getCurrentProfile().email
+        viewModelScope.launch {
+            repository.dismissIncident(email, id, incidentId, notes)
         }
     }
 

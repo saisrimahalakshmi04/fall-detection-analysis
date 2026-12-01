@@ -115,21 +115,29 @@ fun MedicationReminderScreen(
 
     fun openCalendarDatePicker() {
         val cal = MedicationRepository.parseIsoToCalendar(uiState.selectedDateIso)
-        DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                val picked = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                }
-                val iso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(picked.time)
-                viewModel.selectDate(iso)
-            },
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH),
-            cal.get(Calendar.DAY_OF_MONTH),
-        ).show()
+        try {
+            DatePickerDialog(
+                context,
+                { _, year, month, dayOfMonth ->
+                    val picked = Calendar.getInstance().apply {
+                        set(Calendar.YEAR, year)
+                        set(Calendar.MONTH, month)
+                        set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    }
+                    val iso = try {
+                        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(picked.time)
+                    } catch (_: Exception) {
+                        String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, dayOfMonth)
+                    }
+                    viewModel.selectDate(iso)
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH),
+            ).show()
+        } catch (_: Exception) {
+            viewModel.selectDate(MedicationRepository.todayIsoDate())
+        }
     }
 
     Box(

@@ -247,6 +247,106 @@ class HistoryRepository(
         postActionToBackend(userEmail, "delete", TimelineEvent(id, "", "", EventTagType.RESOLVED, "", ""))
     }
 
+    suspend fun acknowledgeIncident(
+        email: String,
+        id: String,
+        incidentId: String,
+        acknowledgedBy: String = "Caregiver",
+    ) {
+        val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
+        val updated = _eventsFlow.value.map {
+            if ((incidentId.isNotBlank() && it.incidentId == incidentId) || it.id == id) {
+                it.copy(tagText = "Acknowledged", isRedDot = true)
+            } else it
+        }
+        _eventsFlow.value = updated
+        persist(userEmail, updated)
+
+        if (userEmail.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val json = JSONObject().apply {
+                        put("email", userEmail)
+                        put("action", "acknowledge")
+                        put("id", id)
+                        put("incident_id", incidentId)
+                        put("acknowledged_by", acknowledgedBy.ifBlank { "Caregiver" })
+                    }
+                    postRawJson(json)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    suspend fun resolveIncident(
+        email: String,
+        id: String,
+        incidentId: String,
+        resolvedBy: String = "Caregiver",
+        notes: String = "Incident confirmed resolved.",
+    ) {
+        val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
+        val updated = _eventsFlow.value.map {
+            if ((incidentId.isNotBlank() && it.incidentId == incidentId) || it.id == id) {
+                it.copy(
+                    tagText = "Resolved",
+                    tagType = EventTagType.RESOLVED,
+                    isRedDot = false,
+                    subtitle = if (notes.isNotBlank() && !it.subtitle.contains(notes)) "${it.subtitle} · $notes" else it.subtitle,
+                )
+            } else it
+        }
+        _eventsFlow.value = updated
+        persist(userEmail, updated)
+
+        if (userEmail.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val json = JSONObject().apply {
+                        put("email", userEmail)
+                        put("action", "resolve")
+                        put("id", id)
+                        put("incident_id", incidentId)
+                        put("resolved_by", resolvedBy.ifBlank { "Caregiver" })
+                        put("resolution_notes", notes)
+                    }
+                    postRawJson(json)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    suspend fun dismissIncident(
+        email: String,
+        id: String,
+        incidentId: String,
+        notes: String = "Event dismissed by caregiver.",
+    ) {
+        val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
+        val updated = _eventsFlow.value.map {
+            if ((incidentId.isNotBlank() && it.incidentId == incidentId) || it.id == id) {
+                it.copy(tagText = "Dismissed", tagType = EventTagType.DISMISSED, isRedDot = false)
+            } else it
+        }
+        _eventsFlow.value = updated
+        persist(userEmail, updated)
+
+        if (userEmail.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val json = JSONObject().apply {
+                        put("email", userEmail)
+                        put("action", "dismiss")
+                        put("id", id)
+                        put("incident_id", incidentId)
+                        put("resolution_notes", notes)
+                    }
+                    postRawJson(json)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     private suspend fun persist(email: String, list: List<TimelineEvent>) {
         if (sessionManager != null && email.isNotBlank()) {
             val jsonArray = JSONArray()
@@ -318,6 +418,21 @@ class HistoryRepository(
         return list
     }
 
+    private fun resolveMediaUrl(base: String, raw: String): String? {
+        if (raw.isBlank()) return null
+        val trimmed = raw.trim()
+        val cleanBase = base.trimEnd('/')
+        return when {
+            trimmed.contains("/uploads/") -> {
+                val rel = trimmed.substring(trimmed.indexOf("/uploads/"))
+                "$cleanBase$rel"
+            }
+            trimmed.startsWith("/") -> "$cleanBase$trimmed"
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            else -> "$cleanBase/$trimmed"
+        }
+    }
+
     private suspend fun fetchFromBackend(email: String) {
         withContext(Dispatchers.IO) {
             val encoded = try { URLEncoder.encode(email, "UTF-8") } catch (_: Exception) { email }
@@ -325,7 +440,7 @@ class HistoryRepository(
                 .filter { it.incidentId.isNotBlank() }
                 .associateBy { it.incidentId }
 
-            for (base in BackendConfig.BASE_URLS) {
+            for (base in BackendConfig.getPreferredBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base/fall/fall_history.php?email=$encoded")
@@ -335,6 +450,7 @@ class HistoryRepository(
                         .build()
                     client.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) {
+                            BackendConfig.markUrlWorking(base)
                             val body = resp.body?.string().orEmpty()
                             val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
@@ -353,8 +469,8 @@ class HistoryRepository(
                                     val locName = r.optString("location", "Home")
                                     val relPhoto = r.optString("photo_url", "")
                                     val relVideo = r.optString("video_url", "")
-                                    val fullPhotoUrl = if (relPhoto.startsWith("/")) "$base$relPhoto" else relPhoto.ifBlank { null }
-                                    val rawVideoUrl = if (relVideo.startsWith("/")) "$base$relVideo" else relVideo.ifBlank { null }
+                                    val fullPhotoUrl = resolveMediaUrl(base, relPhoto)
+                                    val rawVideoUrl = resolveMediaUrl(base, relVideo)
                                     val verifiedRemoteVideo = rawVideoUrl?.takeIf {
                                         incId.isNotBlank() && FallEvidenceManager.verifyVideoBelongsToIncident(incId, it).isValid
                                     }
@@ -396,9 +512,13 @@ class HistoryRepository(
                                 persist(email, list)
                                 return@withContext
                             }
+                        } else {
+                            BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    BackendConfig.markUrlFailed(base)
+                }
             }
         }
     }
@@ -433,7 +553,7 @@ class HistoryRepository(
 
     private fun postRawJson(json: JSONObject) {
         val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        for (base in BackendConfig.BASE_URLS) {
+        for (base in BackendConfig.getPreferredBaseUrls()) {
             try {
                 val req = Request.Builder()
                     .url("$base/fall/fall_action.php")
@@ -441,9 +561,16 @@ class HistoryRepository(
                     .post(body)
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) return
+                    if (resp.isSuccessful) {
+                        BackendConfig.markUrlWorking(base)
+                        return
+                    } else {
+                        BackendConfig.markUrlFailed(base)
+                    }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                BackendConfig.markUrlFailed(base)
+            }
         }
     }
 }

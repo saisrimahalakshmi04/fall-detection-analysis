@@ -1,6 +1,9 @@
 package com.example.simats.data.repository
 
 import com.example.simats.ui.auth.LoggedInUser
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class ReportTabType {
     DAILY,
@@ -104,7 +107,9 @@ class ReportsRepository(
             User: $userName
             Report Type: ${tab.name}
             Timeframe: ${data.reportDateRange}
-            Generated: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}
+            Generated: ${try { val p = "yyyy-MM-dd HH:mm:ss".replace("j", "h").replace("J", "H"); SimpleDateFormat(p, Locale.US).format(
+            Date()
+        ) } catch (_: Exception) { "Now" }}
             
             VITALS & SAFETY METRICS:
             - Safety Status: ${DashboardRepository.getCurrentSummary().safetyStatus}

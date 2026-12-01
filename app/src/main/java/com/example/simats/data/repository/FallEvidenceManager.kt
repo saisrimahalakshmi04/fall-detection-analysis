@@ -59,7 +59,12 @@ object FallEvidenceManager {
         .build()
 
     fun generateIncidentId(): String {
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
+        val stamp = try {
+            val pattern = "yyyyMMdd-HHmmss-SSS".replace("j", "h").replace("J", "H")
+            SimpleDateFormat(pattern, Locale.US).format(Date())
+        } catch (_: Exception) {
+            System.currentTimeMillis().toString()
+        }
         val suffix = ((System.nanoTime() xor (Math.random() * 65535).toLong()) and 0xFFF)
             .toString(16)
             .uppercase(Locale.US)
