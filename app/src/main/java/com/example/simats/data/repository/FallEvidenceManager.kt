@@ -19,6 +19,7 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
@@ -37,7 +37,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class VideoValidationResult(
@@ -52,11 +52,8 @@ object FallEvidenceManager {
     private const val TAG = "FallEvidenceManager"
     private const val MIN_VALID_MP4_BYTES = 4096L
 
-    private val uploadClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
-        .build()
+    private val uploadClient get() = BackendConfig.mediaHttpClient
+    private val videoValidationCache = ConcurrentHashMap<String, VideoValidationResult>()
 
     fun generateIncidentId(): String {
         val stamp = try {
@@ -164,8 +161,11 @@ object FallEvidenceManager {
             )
         }
 
+        val cacheKey = "${file.absolutePath}|$size|${file.lastModified()}"
+        videoValidationCache[cacheKey]?.let { return it }
+
         val retriever = MediaMetadataRetriever()
-        return try {
+        val validation = try {
             retriever.setDataSource(file.absolutePath)
             val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
@@ -196,6 +196,8 @@ object FallEvidenceManager {
                 retriever.release()
             } catch (_: Exception) {}
         }
+        videoValidationCache[cacheKey] = validation
+        return validation
     }
 
     fun saveBitmapAsIncidentPhoto(
@@ -284,7 +286,7 @@ object FallEvidenceManager {
             return@withContext null
         }
         val mime = if (mediaType == "video") "video/mp4" else "image/jpeg"
-        for (base in BackendConfig.BASE_URLS) {
+        for (base in BackendConfig.resolveBaseUrls()) {
             try {
                 val multipart = MultipartBody.Builder()
                     .setType(MultipartBody.FORM)
@@ -301,17 +303,24 @@ object FallEvidenceManager {
                     .build()
 
                 uploadClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val obj = JSONObject(resp.body?.string().orEmpty())
+                    val safe = BackendConfig.parseSafeJsonResponse(resp)
+                    val obj = safe.json
+                    if (obj != null && safe.isHttpSuccess) {
                         if (obj.optBoolean("success", false)) {
+                            BackendConfig.markUrlWorking(base)
                             val rel = obj.optString("relative_url")
                             if (rel.isNotBlank()) {
                                 return@withContext "$base$rel"
                             }
                         }
+                    } else if (obj == null) {
+                        BackendConfig.markUrlFailed(base)
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                BackendConfig.markUrlFailed(base, e)
+            }
         }
         null
     }

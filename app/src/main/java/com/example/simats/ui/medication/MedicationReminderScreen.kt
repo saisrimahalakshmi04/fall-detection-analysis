@@ -2,7 +2,10 @@ package com.example.simats.ui.medication
 
 import android.Manifest
 import android.app.DatePickerDialog
+import android.content.Intent
 import android.os.Build
+import com.example.simats.data.repository.SessionManager
+import com.example.simats.ui.components.ClinicalBottomNavBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -91,6 +94,9 @@ fun MedicationReminderScreen(
     onNavigateAddMedication: () -> Unit = {},
     onNavigateEditMedication: (MedicationItem) -> Unit = {},
     onNavigateMedicationHistory: () -> Unit = {},
+    onNavigateHealth: () -> Unit = onNavigateReports,
+    showBottomBar: Boolean = true,
+    isCaregiverMode: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val data = uiState.medicationData
@@ -790,24 +796,26 @@ fun MedicationReminderScreen(
             }
         }
 
-        // Bottom Navigation Bar (All 5 Tabs Functional)
-        DashboardBottomNavBar(
-            selectedTab = uiState.selectedTab,
-            onTabSelected = { tab ->
-                viewModel.onTabSelected(tab)
-                when (tab) {
-                    DashboardTab.HOME -> onNavigateHome()
-                    DashboardTab.HISTORY -> onNavigateHistory()
-                    DashboardTab.REPORTS -> onNavigateReports()
-                    DashboardTab.ALERTS -> onNavigateAlerts()
-                    DashboardTab.PROFILE -> onNavigateProfile()
-                }
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (showBottomBar) {
+            ClinicalBottomNavBar(
+                selectedTab = DashboardTab.MEDICATIONS,
+                onTabSelected = { tab ->
+                    viewModel.onTabSelected(tab)
+                    when (tab) {
+                        DashboardTab.HOME -> onNavigateHome()
+                        DashboardTab.HEALTH, DashboardTab.REPORTS -> onNavigateHealth()
+                        DashboardTab.HISTORY -> onNavigateHistory()
+                        DashboardTab.MEDICATIONS -> Unit
+                        DashboardTab.NOTIFICATIONS, DashboardTab.ALERTS -> onNavigateAlerts()
+                        DashboardTab.PROFILE -> onNavigateProfile()
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 
-    // Dose Status Action Dialog (Taken, Skipped, Missed, Undo)
+    // Dose Status Action Dialog (Taken, Remind Me Later, Skipped, Missed, Undo)
     val doseTarget = selectedDoseForStatus
     if (doseTarget != null) {
         DoseStatusActionDialog(
@@ -818,6 +826,18 @@ fun MedicationReminderScreen(
             onDismiss = { selectedDoseForStatus = null },
             onSelectStatus = { newStatus ->
                 viewModel.updateDoseStatus(doseTarget.medicationId, doseTarget.date, newStatus)
+                selectedDoseForStatus = null
+            },
+            onSnoozeLater = {
+                val userEmail = SessionManager.getInstance()?.getSession()?.effectivePatientEmail.orEmpty()
+                val snoozeSrc = Intent().apply {
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_ID, doseTarget.medicationId)
+                    putExtra(MedicationReminderScheduler.EXTRA_USER_EMAIL, userEmail)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_NAME, doseTarget.name)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_DOSAGE, doseTarget.subtitleText)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_TIME, doseTarget.scheduledTime)
+                }
+                MedicationReminderScheduler.scheduleSnoozeReminder(context, snoozeSrc, snoozeMinutes = 10)
                 selectedDoseForStatus = null
             },
         )
@@ -922,6 +942,7 @@ fun DoseStatusActionDialog(
     actualTakenTime: String?,
     onDismiss: () -> Unit,
     onSelectStatus: (DoseStatus) -> Unit,
+    onSnoozeLater: () -> Unit = {},
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -965,6 +986,17 @@ fun DoseStatusActionDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = PulseTeal),
                 ) {
                     Text(text = "✓ Mark as Taken", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = onSnoozeLater,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDF5FF)),
+                ) {
+                    Text(text = "⏰ Remind Me Later (10 min)", color = PrimaryBlue, fontWeight = FontWeight.Bold)
                 }
 
                 Button(

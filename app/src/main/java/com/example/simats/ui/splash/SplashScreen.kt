@@ -39,7 +39,7 @@ import com.example.simats.ui.components.ArrowRightIcon
 import com.example.simats.ui.components.DiamondHeartIcon
 import com.example.simats.ui.components.EcgPulseIcon
 import com.example.simats.ui.components.LocationPinIcon
-import com.example.simats.ui.components.ShieldCheckIcon
+import com.example.simats.ui.components.SafeFallLogo
 import com.example.simats.ui.theme.BackgroundEnd
 import com.example.simats.ui.theme.BackgroundMiddle
 import com.example.simats.ui.theme.BackgroundStart
@@ -211,20 +211,13 @@ private fun GraphicSection(modifier: Modifier = Modifier) {
             )
         }
 
-        // Central white elevated circle with shield icon
-        Surface(
-            modifier = Modifier.size(96.dp),
-            shape = CircleShape,
-            color = Color.White,
-            shadowElevation = 8.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                ShieldCheckIcon(
-                    modifier = Modifier.size(48.dp),
-                    color = PrimaryBlue,
-                )
-            }
-        }
+        // Central Safe Fall Logo
+        SafeFallLogo(
+            size = 114.dp,
+            cornerRadius = 26.dp,
+            elevation = 8.dp,
+            innerPadding = 4.dp,
+        )
 
         // Top-Right Orbit Badge (Pulse/ECG)
         Surface(

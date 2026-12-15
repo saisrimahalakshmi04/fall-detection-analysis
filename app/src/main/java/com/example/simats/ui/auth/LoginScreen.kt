@@ -1,6 +1,6 @@
 package com.example.simats.ui.auth
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -21,9 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,30 +33,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.simats.ui.components.AppleIcon
-import com.example.simats.ui.components.ArrowLeftIcon
 import com.example.simats.ui.components.ArrowRightIcon
-import com.example.simats.ui.components.DiamondHeartIcon
-import com.example.simats.ui.components.EcgPulseIcon
 import com.example.simats.ui.components.EyeOffIcon
 import com.example.simats.ui.components.MailIcon
-import com.example.simats.ui.components.ShieldCheckIcon
+import com.example.simats.ui.components.PeopleCareIcon
+import com.example.simats.ui.components.SafeFallLogo
 import com.example.simats.ui.components.TopBackBar
+import com.example.simats.ui.components.UserCircleIcon
 import com.example.simats.ui.theme.BackgroundEnd
 import com.example.simats.ui.theme.BackgroundMiddle
 import com.example.simats.ui.theme.BackgroundStart
-import com.example.simats.ui.theme.FallTheme
 import com.example.simats.ui.theme.OrbitLineColor
 import com.example.simats.ui.theme.PrimaryBlue
 import com.example.simats.ui.theme.PulseTeal
@@ -64,25 +62,86 @@ import com.example.simats.ui.theme.TextSecondary
 import com.example.simats.ui.theme.TextTeal
 
 @Composable
+fun PatientLoginScreen(
+    viewModel: LoginViewModel = remember { LoginViewModel(expectedRole = UserRole.PATIENT) },
+    onNavigateBack: () -> Unit = {},
+    onNavigateRegister: () -> Unit = {},
+    onNavigateResetPassword: () -> Unit = {},
+    onNavigatePatientDashboard: () -> Unit = {},
+) {
+    RoleLoginScreenContent(
+        role = UserRole.PATIENT,
+        viewModel = viewModel,
+        onNavigateBack = onNavigateBack,
+        onNavigateRegister = onNavigateRegister,
+        onNavigateResetPassword = onNavigateResetPassword,
+        onNavigateHome = { _ -> onNavigatePatientDashboard() },
+    )
+}
+
+@Composable
+fun CaregiverLoginScreen(
+    viewModel: LoginViewModel = remember { LoginViewModel(expectedRole = UserRole.CAREGIVER) },
+    onNavigateBack: () -> Unit = {},
+    onNavigateRegister: () -> Unit = {},
+    onNavigateResetPassword: () -> Unit = {},
+    onNavigateCaregiverDashboard: () -> Unit = {},
+) {
+    RoleLoginScreenContent(
+        role = UserRole.CAREGIVER,
+        viewModel = viewModel,
+        onNavigateBack = onNavigateBack,
+        onNavigateRegister = onNavigateRegister,
+        onNavigateResetPassword = onNavigateResetPassword,
+        onNavigateHome = { _ -> onNavigateCaregiverDashboard() },
+    )
+}
+
+@Composable
 fun LoginScreen(
-    viewModel: LoginViewModel = remember { LoginViewModel() },
+    viewModel: LoginViewModel = remember { LoginViewModel(expectedRole = UserRole.PATIENT) },
     onNavigateBack: () -> Unit = {},
     onNavigateRegister: () -> Unit = {},
     onNavigateResetPassword: () -> Unit = {},
     onNavigateHome: () -> Unit = {},
 ) {
+    RoleLoginScreenContent(
+        role = UserRole.PATIENT,
+        viewModel = viewModel,
+        onNavigateBack = onNavigateBack,
+        onNavigateRegister = onNavigateRegister,
+        onNavigateResetPassword = onNavigateResetPassword,
+        onNavigateHome = { _ -> onNavigateHome() },
+    )
+}
+
+@Composable
+private fun RoleLoginScreenContent(
+    role: UserRole,
+    viewModel: LoginViewModel,
+    onNavigateBack: () -> Unit,
+    onNavigateRegister: () -> Unit,
+    onNavigateResetPassword: () -> Unit,
+    onNavigateHome: (UserRole) -> Unit,
+) {
     val uiState by viewModel.uiState.collectAsState()
+    val isCaregiver = role == UserRole.CAREGIVER
+    val accent = if (isCaregiver) PulseTeal else PrimaryBlue
+    val badgeBg = if (isCaregiver) Color(0xFFE6FAF7) else Color(0xFFEBF3FE)
+    val eyebrowText = if (isCaregiver) "CAREGIVER PORTAL" else "PATIENT PORTAL"
+    val headingText = if (isCaregiver) "Caregiver Login" else "Patient Login"
+    val subtitleText = if (isCaregiver) {
+        "Sign in with your caregiver credentials to monitor linked patient health, GPS, and fall alerts."
+    } else {
+        "Sign in with your patient credentials to access your health readings, reminders, and fall recordings."
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        BackgroundStart,
-                        BackgroundMiddle,
-                        BackgroundEnd,
-                    ),
+                    colors = listOf(BackgroundStart, BackgroundMiddle, BackgroundEnd),
                 ),
             )
             .systemBarsPadding(),
@@ -95,73 +154,125 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Header Bar
             Column(modifier = Modifier.fillMaxWidth()) {
                 TopBackBar(
                     onNavigateBack = onNavigateBack,
                     showBell = false,
                 )
 
-                Text(
-                    text = "YOUR CARE, CONNECTED",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextTeal,
-                    letterSpacing = 0.5.sp,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeBg,
+                        ) {
+                            Text(
+                                text = eyebrowText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCaregiver) TextTeal else PrimaryBlue,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = headingText,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                    }
 
+                    SafeFallLogo(
+                        size = 56.dp,
+                        cornerRadius = 15.dp,
+                        elevation = 4.dp,
+                        innerPadding = 2.dp,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Welcome back",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    modifier = Modifier.padding(top = 4.dp),
+                    text = subtitleText,
+                    fontSize = 14.sp,
+                    color = TextSecondary,
+                    lineHeight = 20.sp,
                 )
             }
 
-            // Compact Orbital Graphic Section
-            CompactOrbitalGraphic()
-
-            Text(
-                text = "Sign in to your safer everyday.",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Normal,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-            )
-
-            // Segmented Role Toggle (Patient / Caregiver)
-            RoleSegmentedToggle(
-                selectedRole = uiState.selectedRole,
-                onRoleSelected = viewModel::onRoleSelected,
-            )
+            // Role Identity Card
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, OrbitLineColor),
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeBg,
+                        modifier = Modifier.size(42.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isCaregiver) {
+                                PeopleCareIcon(modifier = Modifier.size(22.dp), color = accent)
+                            } else {
+                                UserCircleIcon(modifier = Modifier.size(22.dp), color = accent)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isCaregiver) "Caregiver Account Verification" else "Patient Account Verification",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = if (isCaregiver) {
+                                "Only accounts registered as Caregiver can enter."
+                            } else {
+                                "Only accounts registered as Patient can enter."
+                            },
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+            }
 
             // Input Fields Form
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Email Input
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Email address",
+                        text = "Email address or phone number",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                     )
-                    CustomInputField(
+                    RoleInputField(
                         value = uiState.email,
                         onValueChange = viewModel::onEmailChanged,
+                        placeholder = "name@example.com or phone number",
+                        keyboardType = KeyboardType.Email,
                         trailingIcon = {
-                            MailIcon(
-                                modifier = Modifier.size(18.dp),
-                                color = TextSecondary,
-                            )
+                            MailIcon(modifier = Modifier.size(18.dp), color = TextSecondary)
                         },
                     )
                 }
 
-                // Password Input
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "Password",
@@ -169,17 +280,31 @@ fun LoginScreen(
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                     )
-                    CustomInputField(
+                    RoleInputField(
                         value = uiState.password,
                         onValueChange = viewModel::onPasswordChanged,
+                        placeholder = "Enter your password",
                         isPassword = !uiState.isPasswordVisible,
+                        keyboardType = KeyboardType.Password,
                         trailingIcon = {
-                            EyeOffIcon(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { viewModel.onTogglePasswordVisibility() },
-                                color = TextSecondary,
-                            )
+                                    .clickable { viewModel.onTogglePasswordVisibility() }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = if (uiState.isPasswordVisible) "Hide" else "Show",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accent,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                EyeOffIcon(
+                                    modifier = Modifier.size(16.dp),
+                                    color = TextSecondary,
+                                )
+                            }
                         },
                     )
                 }
@@ -187,223 +312,113 @@ fun LoginScreen(
                 Text(
                     text = "Forgot password?",
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PrimaryBlue,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
                     modifier = Modifier
                         .align(Alignment.End)
-                        .clickable { onNavigateResetPassword() },
+                        .clickable { onNavigateResetPassword() }
+                        .padding(vertical = 2.dp),
                 )
             }
 
-            // Primary Sign In Button
+            if (uiState.errorMessage != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFEF2F2),
+                    border = BorderStroke(1.dp, Color(0xFFFECACA)),
+                ) {
+                    Text(
+                        text = uiState.errorMessage.orEmpty(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFB91C1C),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    )
+                }
+            }
+
             Button(
                 onClick = { viewModel.onSignInClicked(onSuccess = onNavigateHome) },
+                enabled = !uiState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(26.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PrimaryBlue,
-                ),
-                elevation = ButtonDefaults.buttonElevation(
-                    defaultElevation = 2.dp,
-                ),
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    ArrowRightIcon(
-                        modifier = Modifier.size(18.dp),
+                if (uiState.isLoading) {
+                    CircularProgressIndicator(
                         color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Sign in",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
-                }
-            }
-
-            // Social Continue Option
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = "or securely continue with",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                )
-
-                Surface(
-                    onClick = { /* Handle Apple login */ },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color(0xFFEDF5FF),
-                ) {
+                } else {
                     Row(
-                        modifier = Modifier.fillMaxSize(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        AppleIcon(
-                            modifier = Modifier.size(18.dp),
-                            color = PrimaryBlue,
+                        Text(
+                            text = if (isCaregiver) "Sign in as Caregiver" else "Sign in as Patient",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Apple",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PrimaryBlue,
-                        )
+                        ArrowRightIcon(modifier = Modifier.size(18.dp), color = Color.White)
                     }
                 }
+            }
 
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text(
-                    text = "New here? Create an account",
+                    text = if (isCaregiver) {
+                        "Need a caregiver account? Register here"
+                    } else {
+                        "New patient? Create your account"
+                    },
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PrimaryBlue,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clickable { onNavigateRegister() }
                         .padding(vertical = 6.dp),
                 )
-            }
-        }
-    }
-}
 
-@Composable
-private fun CompactOrbitalGraphic(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.size(130.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val radius = size.minDimension / 2.3f
-            drawCircle(
-                color = OrbitLineColor,
-                radius = radius,
-                style = Stroke(width = 1.5.dp.toPx()),
-            )
-        }
-
-        Surface(
-            modifier = Modifier.size(64.dp),
-            shape = CircleShape,
-            color = Color.White,
-            shadowElevation = 6.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                ShieldCheckIcon(
-                    modifier = Modifier.size(32.dp),
-                    color = PrimaryBlue,
-                )
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = (-10).dp, y = 14.dp)
-                .size(32.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = Color.White,
-            shadowElevation = 4.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                EcgPulseIcon(
-                    modifier = Modifier.size(16.dp),
-                    color = PulseTeal,
-                )
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = 10.dp, y = (-14).dp)
-                .size(28.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = Color.White,
-            shadowElevation = 4.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                DiamondHeartIcon(
-                    modifier = Modifier.size(14.dp),
-                    color = PrimaryBlue,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoleSegmentedToggle(
-    selectedRole: UserRole,
-    onRoleSelected: (UserRole) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = Color(0xFFEAF1F8),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-        ) {
-            UserRole.entries.forEach { role ->
-                val isSelected = role == selectedRole
-                val title = if (role == UserRole.PATIENT) "Patient" else "Caregiver"
-
-                Surface(
+                Text(
+                    text = "Switch role (Patient / Caregiver)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { onRoleSelected(role) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isSelected) Color.White else Color.Transparent,
-                    shadowElevation = if (isSelected) 2.dp else 0.dp,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = title,
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) TextPrimary else TextSecondary,
-                        )
-                    }
-                }
+                        .clickable { onNavigateBack() }
+                        .padding(vertical = 4.dp),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CustomInputField(
+internal fun RoleInputField(
     value: String,
     onValueChange: (String) -> Unit,
+    placeholder: String,
     modifier: Modifier = Modifier,
     isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
     trailingIcon: @Composable (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(52.dp)
             .border(width = 1.dp, color = OrbitLineColor, shape = RoundedCornerShape(14.dp)),
         shape = RoundedCornerShape(14.dp),
         color = Color.White,
@@ -415,11 +430,25 @@ private fun CustomInputField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = 14.sp,
+                        color = Color(0xFF94A3B8),
+                    )
+                }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    textStyle = TextStyle(
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    cursorBrush = SolidColor(PrimaryBlue),
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                     visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -429,13 +458,5 @@ private fun CustomInputField(
                 trailingIcon()
             }
         }
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-fun LoginScreenPreview() {
-    FallTheme {
-        LoginScreen()
     }
 }

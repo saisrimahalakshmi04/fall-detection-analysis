@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -25,9 +27,9 @@ import java.util.Date
 import java.util.Locale
 
 object MedicationReminderScheduler {
-    const val CHANNEL_ID = "fall_medication_reminders"
-    private const val CHANNEL_NAME = "Medication Reminders"
-    private const val CHANNEL_DESC = "Scheduled medication dose reminders"
+    const val CHANNEL_ID = "fall_medication_alarm_v2"
+    private const val CHANNEL_NAME = "Medication Alarm Reminders"
+    private const val CHANNEL_DESC = "Ringing alarms at scheduled medication times"
     private const val PREFS_NAME = "med_reminders_alarms"
     private const val KEY_STORED_ALARMS = "stored_alarms_json"
     private const val KEY_NOTIFIED_PREFIX = "notified_"
@@ -40,6 +42,7 @@ object MedicationReminderScheduler {
     const val EXTRA_MED_TIME = "extra_med_time"
     const val EXTRA_MED_INSTRUCTIONS = "extra_med_instructions"
     const val EXTRA_MED_FREQ = "extra_med_freq"
+    const val EXTRA_IS_SNOOZE = "extra_is_snooze"
     const val EXTRA_MED_DAYS = "extra_med_days"
     const val EXTRA_MED_START = "extra_med_start"
     const val EXTRA_MED_END = "extra_med_end"
@@ -66,6 +69,15 @@ object MedicationReminderScheduler {
                 ).apply {
                     description = CHANNEL_DESC
                     enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 700L, 300L, 700L, 300L, 700L)
+                    setBypassDnd(true)
+                    val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    setSound(alarmUri, attrs)
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -286,6 +298,43 @@ object MedicationReminderScheduler {
         }
     }
 
+    fun scheduleSnoozeReminder(context: Context, sourceIntent: Intent, snoozeMinutes: Int = 10) {
+        val medId = sourceIntent.getStringExtra(EXTRA_MED_ID).orEmpty()
+        val userEmail = sourceIntent.getStringExtra(EXTRA_USER_EMAIL).orEmpty()
+        if (medId.isBlank()) return
+        val snoozeIntent = Intent(context, MedicationReminderReceiver::class.java).apply {
+            putExtra(EXTRA_MED_ID, medId)
+            putExtra(EXTRA_USER_EMAIL, userEmail)
+            putExtra(EXTRA_MED_NAME, sourceIntent.getStringExtra(EXTRA_MED_NAME).orEmpty())
+            putExtra(EXTRA_MED_DOSAGE, sourceIntent.getStringExtra(EXTRA_MED_DOSAGE).orEmpty())
+            putExtra(EXTRA_MED_TABLETS, sourceIntent.getStringExtra(EXTRA_MED_TABLETS).orEmpty())
+            putExtra(EXTRA_MED_TIME, sourceIntent.getStringExtra(EXTRA_MED_TIME).orEmpty())
+            putExtra(EXTRA_MED_INSTRUCTIONS, sourceIntent.getStringExtra(EXTRA_MED_INSTRUCTIONS).orEmpty())
+            putExtra(EXTRA_MED_FREQ, sourceIntent.getStringExtra(EXTRA_MED_FREQ).orEmpty())
+            putExtra(EXTRA_IS_SNOOZE, true)
+        }
+        val reqCode = requestCodeFor(userEmail, "${medId}_snooze")
+        val pi = PendingIntent.getBroadcast(
+            context,
+            reqCode,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val triggerAtMs = System.currentTimeMillis() + (snoozeMinutes * 60_000L)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else {
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
+        } catch (_: SecurityException) {
+            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+        }
+    }
+
     fun wasAlreadyNotifiedToday(context: Context, userEmail: String, medId: String): Boolean {
         val today = try {
             SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -413,16 +462,50 @@ class MedicationReminderReceiver : BroadcastReceiver() {
 
         MedicationReminderScheduler.ensureNotificationChannel(context)
 
-        // Prevent duplicate notifications on the same day for the same medication
-        if (!MedicationReminderScheduler.wasAlreadyNotifiedToday(context, userEmail, medId)) {
+        val isSnooze = intent.getBooleanExtra(MedicationReminderScheduler.EXTRA_IS_SNOOZE, false)
+        // Prevent duplicate notifications on the same day unless this is an explicit snooze reminder
+        if (isSnooze || !MedicationReminderScheduler.wasAlreadyNotifiedToday(context, userEmail, medId)) {
             if (MedicationReminderScheduler.hasNotificationPermission(context)) {
+                val notifId = MedicationReminderScheduler.requestCodeFor(userEmail, medId)
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra("navigate_to", "medications")
                 }
                 val contentPendingIntent = PendingIntent.getActivity(
                     context,
-                    MedicationReminderScheduler.requestCodeFor(userEmail, medId),
+                    notifId,
                     openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+
+                val takenIntent = Intent(context, MedicationReminderActionReceiver::class.java).apply {
+                    action = MedicationReminderActionReceiver.ACTION_MARK_TAKEN
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_ID, medId)
+                    putExtra(MedicationReminderScheduler.EXTRA_USER_EMAIL, userEmail)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_NAME, medName)
+                }
+                val takenPendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 1,
+                    takenIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+
+                val snoozeIntent = Intent(context, MedicationReminderActionReceiver::class.java).apply {
+                    action = MedicationReminderActionReceiver.ACTION_SNOOZE
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_ID, medId)
+                    putExtra(MedicationReminderScheduler.EXTRA_USER_EMAIL, userEmail)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_NAME, medName)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_DOSAGE, dosage)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_TABLETS, tablets)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_TIME, timeText)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_INSTRUCTIONS, instructions)
+                    putExtra(MedicationReminderScheduler.EXTRA_MED_FREQ, freq)
+                }
+                val snoozePendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 2,
+                    snoozeIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
 
@@ -437,19 +520,27 @@ class MedicationReminderReceiver : BroadcastReceiver() {
                     "Scheduled for $timeText"
                 }
 
+                val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
                 val notification = NotificationCompat.Builder(context, MedicationReminderScheduler.CHANNEL_ID)
                     .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle("Medication Reminder: $medName")
+                    .setContentTitle(if (isSnooze) "Snoozed Medicine: $medName" else "Medication Alarm: $medName")
                     .setContentText(contentText)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setSound(alarmSound)
+                    .setVibrate(longArrayOf(0L, 700L, 300L, 700L))
                     .setAutoCancel(true)
                     .setContentIntent(contentPendingIntent)
+                    .addAction(R.mipmap.ic_launcher, "Mark as Taken", takenPendingIntent)
+                    .addAction(R.mipmap.ic_launcher, "Remind Me Later", snoozePendingIntent)
                     .build()
 
                 try {
                     NotificationManagerCompat.from(context).notify(
-                        MedicationReminderScheduler.requestCodeFor(userEmail, medId),
+                        notifId,
                         notification,
                     )
                     MedicationReminderScheduler.markNotifiedToday(context, userEmail, medId)

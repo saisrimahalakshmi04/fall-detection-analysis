@@ -16,7 +16,9 @@ import com.example.simats.data.repository.HistoryRepository
 import com.example.simats.data.repository.LocationHelper
 import com.example.simats.data.repository.NotificationTagType
 import com.example.simats.data.repository.NotificationsRepository
+import com.example.simats.data.repository.PatientLocationSyncRepository
 import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.data.repository.TimelineEvent
 import com.example.simats.ui.dashboard.DashboardTab
 import kotlinx.coroutines.Job
@@ -53,6 +55,19 @@ class LiveMonitoringViewModel(
     private var lastHandledCctvIncidentId: String = ""
 
     init {
+        loadCctvCameras()
+    }
+
+    private fun resolveTargetEmail(): String {
+        val sessionEmail = SessionManager.getInstance()?.getSession()?.effectivePatientEmail.orEmpty().trim()
+        return sessionEmail.ifBlank { ProfileRepository.getCurrentProfile().email.trim() }
+    }
+
+    fun forceCctvOnlyMode() {
+        stopCctvAlertPolling()
+        if (_uiState.value.selectedCameraSource != MonitoringCameraSource.CCTV) {
+            selectCameraSource(MonitoringCameraSource.CCTV)
+        }
         loadCctvCameras()
     }
 
@@ -164,7 +179,7 @@ class LiveMonitoringViewModel(
     }
 
     fun startPhoneMonitoring() {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         _uiState.update { state ->
             state.copy(
                 isPhoneCameraActive = true,
@@ -185,7 +200,7 @@ class LiveMonitoringViewModel(
     }
 
     fun stopPhoneMonitoring() {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         _uiState.update { state ->
             state.copy(
                 isPhoneCameraActive = false,
@@ -427,7 +442,7 @@ class LiveMonitoringViewModel(
         }
         lastPhoneFallAlertMs = now
 
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         val personName = EmergencyRepository.resolveActualPersonName()
         val room = _uiState.value.selectedRoom
         val isFront = _uiState.value.isFrontCamera
@@ -518,6 +533,17 @@ class LiveMonitoringViewModel(
         )
 
         viewModelScope.launch {
+            val freshEmergencyGps = if (email.isNotBlank()) {
+                PatientLocationSyncRepository().syncEmergencyLocationNow(context, email)?.displayText ?: gpsText
+            } else {
+                gpsText
+            }
+            if (freshEmergencyGps.isNotBlank() && freshEmergencyGps != gpsText) {
+                EmergencyRepository.updateIncidentById(incidentId) {
+                    it.copy(gpsLocation = freshEmergencyGps)
+                }
+            }
+
             dashboardRepository.updateSafetyStatus(
                 email = email,
                 status = "Emergency",
@@ -606,7 +632,7 @@ class LiveMonitoringViewModel(
     // ==========================================
 
     fun loadCctvCameras() {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCameras = true) }
             val result = cctvRepository.loadCameras(email)
@@ -673,7 +699,7 @@ class LiveMonitoringViewModel(
      * 8. Change the monitoring status to ACTIVE only after successful connection and frame verification.
      */
     fun enableCctvMonitoring() {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         val currentCam = _uiState.value.selectedCctvCamera
 
         // Step 1: Check whether a CCTV camera is registered
@@ -731,7 +757,7 @@ class LiveMonitoringViewModel(
                 )
             }
 
-            if (!testRes.success && !testRes.framesReceived) {
+            if (!testRes.success && !testRes.framesReceived && !testRes.clientReachable) {
                 val failureMsg = if (testRes.message.isNotBlank()) {
                     testRes.message
                 } else if (testRes.details.isNotBlank()) {
@@ -772,22 +798,21 @@ class LiveMonitoringViewModel(
                     currentResolution = verifiedRes,
                     cameraError = null,
                     cameraStatusText = "Connected",
-                    cameraSubtitleText = "${currentCam.cameraName} · ${currentCam.ipAddress}:${currentCam.port} · Live stream",
-                    statusHeadline = "Real-Time AI CCTV Watch Active",
+                    cameraSubtitleText = if (isServiceOnline) {
+                        "${currentCam.cameraName} · ${currentCam.ipAddress}:${currentCam.port} · AI Service Active"
+                    } else {
+                        "${currentCam.cameraName} · ${currentCam.ipAddress}:${currentCam.port} · Direct RTSP"
+                    },
+                    statusHeadline = if (isServiceOnline) "Real-Time AI CCTV Watch Active" else "Live RTSP Camera Stream Active",
                     statusBadge = "Active",
-                    aiTrackingStatus = "Active",
-                    aiTrackingSubtitle = "Analyzing body posture & movement on ${currentCam.cameraName}",
+                    aiTrackingStatus = if (isServiceOnline) "Active" else "Direct RTSP",
+                    aiTrackingSubtitle = if (isServiceOnline) {
+                        "Analyzing body posture & movement on ${currentCam.cameraName}"
+                    } else {
+                        "Direct Tapo RTSP stream active (start Python cctv_service on port 8080 for server YOLO alerts)"
+                    },
                 )
             }
-
-            cctvRepository.updateCameraStatus(
-                email = email,
-                cameraId = currentCam.id,
-                status = "CONNECTED",
-                fps = verifiedFps,
-                resolution = verifiedRes,
-            )
-            dashboardRepository.toggleMonitoring(email, true)
 
             cctvRepository.updateCameraStatus(
                 email = email,
@@ -798,13 +823,17 @@ class LiveMonitoringViewModel(
                 resolution = verifiedRes,
             )
             dashboardRepository.toggleMonitoring(email, true)
-            startCctvAlertPolling()
+            if (isServiceOnline) {
+                startCctvAlertPolling()
+            } else {
+                stopCctvAlertPolling()
+            }
         }
     }
 
     private fun startCctvAlertPolling() {
         cctvAlertPollingJob?.cancel()
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         cctvAlertPollingJob = viewModelScope.launch {
             while (_uiState.value.monitoringStatus == CctvMonitoringStatus.ACTIVE &&
                 _uiState.value.selectedCameraSource == MonitoringCameraSource.CCTV
@@ -893,7 +922,7 @@ class LiveMonitoringViewModel(
 
     fun pauseMonitoring() {
         stopCctvAlertPolling()
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         _uiState.update {
             it.copy(
                 monitoringStatus = CctvMonitoringStatus.PAUSED,
@@ -918,7 +947,7 @@ class LiveMonitoringViewModel(
 
     fun stopMonitoring() {
         stopCctvAlertPolling()
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         val currentCam = _uiState.value.selectedCctvCamera
         _uiState.update {
             it.copy(
@@ -943,7 +972,7 @@ class LiveMonitoringViewModel(
     }
 
     fun togglePrivacyMode(enabled: Boolean) {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         _uiState.update { state ->
             if (enabled) {
                 state.copy(
@@ -990,7 +1019,7 @@ class LiveMonitoringViewModel(
         passwordOverride: String? = null,
         onComplete: (CctvTestResult) -> Unit = {},
     ) {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingConnection = true, testConnectionResult = null) }
             val effectivePassword = passwordOverride?.takeIf { it.isNotBlank() } ?: camera.password
@@ -1073,7 +1102,7 @@ class LiveMonitoringViewModel(
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {},
     ) {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         val editing = _uiState.value.editingCamera
         viewModelScope.launch {
             if (editing != null) {
@@ -1087,6 +1116,7 @@ class LiveMonitoringViewModel(
                     port = port,
                     username = username,
                     password = password,
+                    streamPath = streamPath,
                     rtspUrl = rtspUrl,
                 )
                 if (res.isSuccess) {
@@ -1125,7 +1155,7 @@ class LiveMonitoringViewModel(
     }
 
     fun deleteCamera(id: String, onComplete: () -> Unit = {}) {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = resolveTargetEmail()
         viewModelScope.launch {
             cctvRepository.deleteCamera(email, id)
             if (_uiState.value.selectedCameraId == id) {

@@ -4,15 +4,14 @@ import android.content.Context
 import android.location.Address
 import android.location.Geocoder
 import android.os.Build
+import com.example.simats.data.repository.BackendConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 data class DetailedPlaceInfo(
@@ -51,10 +50,7 @@ data class LocationSearchResult(
 
 class SafeZonePlaceService(private val context: Context) {
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
+    private val httpClient get() = BackendConfig.httpClient
 
     suspend fun getDetailedAddress(
         latitude: Double,

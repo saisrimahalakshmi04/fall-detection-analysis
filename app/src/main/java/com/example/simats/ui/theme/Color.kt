@@ -16,3 +16,16 @@ val TextMuted = Color(0xFF94A3B8)
 val TagBackground = Color(0xFFEBF3FE)
 val PulseTeal = Color(0xFF0D9488)
 val OrbitLineColor = Color(0xFFD6E4F0)
+
+// Clinical UI surface & semantic tokens
+val CardBorder = Color(0xFFE2ECF6)
+val SurfaceSoft = Color(0xFFF8FBFF)
+val HeroNavyStart = Color(0xFF0F2548)
+val HeroNavyEnd = Color(0xFF173A6E)
+
+val SuccessGreen = Color(0xFF15803D)
+val SuccessBg = Color(0xFFDCFCE7)
+val WarningAmber = Color(0xFFB45309)
+val WarningBg = Color(0xFFFEF3C7)
+val DangerRed = Color(0xFFDC2626)
+val DangerBg = Color(0xFFFEE2E2)

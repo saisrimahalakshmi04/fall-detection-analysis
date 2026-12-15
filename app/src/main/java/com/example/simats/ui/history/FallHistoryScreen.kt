@@ -1,7 +1,11 @@
 package com.example.simats.ui.history
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.simats.ui.components.ClinicalBottomNavBar
+import com.example.simats.ui.theme.CardBorder
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,14 +36,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +59,9 @@ import com.example.simats.data.repository.EventTagType
 import com.example.simats.data.repository.HistoryFilter
 import com.example.simats.data.repository.HistoryRepository
 import com.example.simats.data.repository.TimelineEvent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.simats.ui.components.BarChartIcon
 import com.example.simats.ui.components.BellIcon
 import com.example.simats.ui.components.CapturedPhotoImage
@@ -81,9 +92,13 @@ fun FallHistoryScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateHome: () -> Unit = {},
     onBottomTabSelected: (DashboardTab) -> Unit = { if (it == DashboardTab.HOME) onNavigateHome() },
+    isCaregiverMode: Boolean = false,
+    videosOnlyMode: Boolean = false,
+    showBottomBar: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val data = uiState.historyData
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         viewModel.refreshData()
@@ -93,12 +108,55 @@ fun FallHistoryScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var fullScreenPhotoEvent by remember { mutableStateOf<TimelineEvent?>(null) }
     var playVideoEvent by remember { mutableStateOf<TimelineEvent?>(null) }
+    var deleteConfirmEvent by remember { mutableStateOf<TimelineEvent?>(null) }
 
-    val filteredEvents = remember(uiState.selectedFilter, data.events) {
-        when (uiState.selectedFilter) {
-            HistoryFilter.ALL_EVENTS -> data.events
-            HistoryFilter.POSSIBLE_FALLS -> data.events.filter { (it.tagType == EventTagType.EMERGENCY) || (it.tagType == EventTagType.RESOLVED) }
-            HistoryFilter.DISMISSED -> data.events.filter { it.tagType == EventTagType.DISMISSED }
+    val todayHuman = remember {
+        try {
+            SimpleDateFormat("d MMM", Locale.ENGLISH).format(Date())
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    val filteredEvents = remember(
+        uiState.selectedFilter,
+        uiState.selectedDateFilter,
+        uiState.searchQuery,
+        data.events,
+        videosOnlyMode,
+    ) {
+        val base = when {
+            videosOnlyMode -> data.events.filter {
+                !it.videoPath.isNullOrBlank() || !it.videoUrl.isNullOrBlank()
+            }
+            uiState.selectedFilter == HistoryFilter.ALL_EVENTS -> data.events
+            uiState.selectedFilter == HistoryFilter.POSSIBLE_FALLS -> data.events.filter {
+                (it.tagType == EventTagType.EMERGENCY) || (it.tagType == EventTagType.RESOLVED)
+            }
+            else -> data.events.filter { it.tagType == EventTagType.DISMISSED }
+        }
+        val byDate = when (uiState.selectedDateFilter) {
+            HistoryDateFilter.ALL -> base
+            HistoryDateFilter.TODAY -> base.filter {
+                it.dateString.contains("Today", ignoreCase = true) ||
+                    (todayHuman.isNotBlank() && it.dateString.contains(todayHuman, ignoreCase = true))
+            }
+            HistoryDateFilter.WITH_VIDEO -> base.filter {
+                !it.videoPath.isNullOrBlank() || !it.videoUrl.isNullOrBlank()
+            }
+        }
+        val q = uiState.searchQuery.trim()
+        if (q.isBlank()) {
+            byDate
+        } else {
+            byDate.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.subtitle.contains(q, ignoreCase = true) ||
+                    it.roomName.contains(q, ignoreCase = true) ||
+                    it.personName.contains(q, ignoreCase = true) ||
+                    it.incidentId.contains(q, ignoreCase = true) ||
+                    it.dateString.contains(q, ignoreCase = true)
+            }
         }
     }
 
@@ -120,8 +178,8 @@ fun FallHistoryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 70.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(bottom = if (showBottomBar) 82.dp else 24.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header Bar
@@ -132,7 +190,7 @@ fun FallHistoryScreen(
                 )
 
                 Text(
-                    text = data.categoryText,
+                    text = if (videosOnlyMode) "FALL DETECTION VIDEOS" else data.categoryText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextTeal,
@@ -145,24 +203,107 @@ fun FallHistoryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = data.title,
-                        fontSize = 28.sp,
+                        text = if (videosOnlyMode) "Saved Fall Videos" else data.title,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         modifier = Modifier.padding(top = 4.dp),
                     )
 
-                    Surface(
-                        shape = CircleShape,
-                        color = PrimaryBlue,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable { showAddDialog = true },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(text = "+", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    if (!videosOnlyMode) {
+                        Surface(
+                            shape = CircleShape,
+                            color = PrimaryBlue,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable { showAddDialog = true },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = "+", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
+                    }
+                }
+            }
+
+            // Search bar + Date Filter Pills (Caregiver search/date filter & Video search)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, CardBorder),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                ) {
+                    if (uiState.searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search by patient, location, incident ID, or date...",
+                            fontSize = 13.sp,
+                            color = TextSecondary,
+                        )
+                    }
+                    BasicTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = viewModel::onSearchQueryChanged,
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 13.sp, color = TextPrimary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (!videosOnlyMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HistoryDateFilter.entries.forEach { df ->
+                        val active = uiState.selectedDateFilter == df
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.onDateFilterSelected(df) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) PrimaryBlue.copy(alpha = 0.14f) else Color.White,
+                            border = BorderStroke(1.dp, if (active) PrimaryBlue else CardBorder),
+                        ) {
+                            Text(
+                                text = df.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) PrimaryBlue else TextSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            uiState.downloadStatusMessage?.let { dlMsg ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFECFDF5),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(dlMsg, fontSize = 12.sp, color = Color(0xFF065F46), modifier = Modifier.weight(1f))
+                        Text(
+                            text = "OK",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue,
+                            modifier = Modifier.clickable { viewModel.clearDownloadStatus() },
+                        )
                     }
                 }
             }
@@ -171,7 +312,8 @@ fun FallHistoryScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                color = Color(0xFFE2E8F0),
+                color = Color(0xFFE7EFF8),
+                border = BorderStroke(1.dp, CardBorder),
             ) {
                 Row(
                     modifier = Modifier
@@ -191,7 +333,7 @@ fun FallHistoryScreen(
                             shadowElevation = if (isSelected) 2.dp else 0.dp,
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -200,7 +342,10 @@ fun FallHistoryScreen(
                                         HistoryFilter.POSSIBLE_FALLS -> "Possible falls"
                                         HistoryFilter.DISMISSED -> "Dismissed"
                                     },
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) PrimaryBlue else TextSecondary,
                                 )
@@ -215,6 +360,7 @@ fun FallHistoryScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = Color.White,
+                border = BorderStroke(1.dp, CardBorder),
                 shadowElevation = 2.dp,
             ) {
                 Row(
@@ -279,7 +425,11 @@ fun FallHistoryScreen(
             ) {
                 if (filteredEvents.isEmpty()) {
                     Text(
-                        text = "No events in this category.",
+                        text = if (videosOnlyMode) {
+                            "No saved fall detection videos yet. Recordings captured during verified fall events will appear here."
+                        } else {
+                            "No events in this category."
+                        },
                         fontSize = 13.sp,
                         color = TextSecondary,
                         modifier = Modifier.padding(vertical = 16.dp),
@@ -335,10 +485,11 @@ fun FallHistoryScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(bottom = if (!isLast) 8.dp else 0.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .clickable { selectedEventForEdit = event },
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = Color.White,
+                                border = BorderStroke(1.dp, CardBorder),
                                 shadowElevation = 2.dp,
                             ) {
                                 Column(
@@ -397,9 +548,29 @@ fun FallHistoryScreen(
                                         lineHeight = 16.sp,
                                     )
 
-                                    val hasPhoto = (!event.photoPath.isNullOrBlank() && File(event.photoPath).exists()) || !event.photoUrl.isNullOrBlank()
-                                    val hasVideo = remember(event.incidentId, event.videoPath, event.videoUrl) {
-                                        HistoryRepository.resolveVerifiedVideoForEvent(event) != null
+                                    val hasPhoto by produceState(
+                                        initialValue = !event.photoUrl.isNullOrBlank(),
+                                        key1 = event.incidentId,
+                                        key2 = event.photoPath,
+                                        key3 = event.photoUrl,
+                                    ) {
+                                        value = if (!event.photoUrl.isNullOrBlank()) {
+                                            true
+                                        } else if (event.photoPath.isNullOrBlank()) {
+                                            false
+                                        } else {
+                                            withContext(Dispatchers.IO) { File(event.photoPath).exists() }
+                                        }
+                                    }
+                                    val hasVideo by produceState(
+                                        initialValue = false,
+                                        key1 = event.incidentId,
+                                        key2 = event.videoPath,
+                                        key3 = event.videoUrl,
+                                    ) {
+                                        value = withContext(Dispatchers.IO) {
+                                            HistoryRepository.resolveVerifiedVideoForEvent(event) != null
+                                        }
                                     }
                                     if (event.incidentId.isNotBlank() || hasPhoto || hasVideo || event.notificationStatus.isNotBlank()) {
                                         Row(
@@ -426,15 +597,67 @@ fun FallHistoryScreen(
                                                 }
                                             }
                                             if (hasVideo) {
-                                                Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFDCFCE7)) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFDCFCE7),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable { playVideoEvent = event },
+                                                ) {
                                                     Text(
-                                                        text = "▶ Video",
+                                                        text = "▶ Play Video",
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = PulseTeal,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                                     )
                                                 }
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFEDF5FF),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable {
+                                                            val path = HistoryRepository.resolveVerifiedVideoForEvent(event)
+                                                            if (!path.isNullOrBlank()) {
+                                                                viewModel.downloadVideoToDownloads(context, path, event.incidentId)
+                                                            }
+                                                        },
+                                                ) {
+                                                    Text(
+                                                        text = "↓ Save",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = PrimaryBlue,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    )
+                                                }
+                                                if (!isCaregiverMode) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color(0xFFFEE2E2),
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable { deleteConfirmEvent = event },
+                                                    ) {
+                                                        Text(
+                                                            text = "Delete",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(0xFFDC2626),
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (event.personName.isNotBlank()) {
+                                                Text(
+                                                    text = "· ${event.personName}",
+                                                    fontSize = 10.sp,
+                                                    color = TextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
                                         }
                                     }
@@ -471,15 +694,16 @@ fun FallHistoryScreen(
             }
         }
 
-        // Bottom Navigation Bar
-        DashboardBottomNavBar(
-            selectedTab = DashboardTab.HISTORY,
-            onTabSelected = { tab ->
-                viewModel.onTabSelected(tab)
-                onBottomTabSelected(tab)
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (showBottomBar) {
+            ClinicalBottomNavBar(
+                selectedTab = DashboardTab.HISTORY,
+                onTabSelected = { tab ->
+                    viewModel.onTabSelected(tab)
+                    onBottomTabSelected(tab)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 
     // --- EVENT DETAILS AND EDIT DIALOG ---
@@ -560,9 +784,29 @@ fun FallHistoryScreen(
                     }
 
                     // Actual Captured Fall Photo & Video Evidence (Authorized Caregiver Viewer)
-                    val photoExists = (!event.photoPath.isNullOrBlank() && File(event.photoPath).exists()) || !event.photoUrl.isNullOrBlank()
-                    val playableVideo = remember(event.incidentId, event.videoPath, event.videoUrl) {
-                        HistoryRepository.resolveVerifiedVideoForEvent(event)
+                    val photoExists by produceState(
+                        initialValue = !event.photoUrl.isNullOrBlank(),
+                        key1 = event.incidentId,
+                        key2 = event.photoPath,
+                        key3 = event.photoUrl,
+                    ) {
+                        value = if (!event.photoUrl.isNullOrBlank()) {
+                            true
+                        } else if (event.photoPath.isNullOrBlank()) {
+                            false
+                        } else {
+                            withContext(Dispatchers.IO) { File(event.photoPath).exists() }
+                        }
+                    }
+                    val playableVideo by produceState<String?>(
+                        initialValue = null,
+                        key1 = event.incidentId,
+                        key2 = event.videoPath,
+                        key3 = event.videoUrl,
+                    ) {
+                        value = withContext(Dispatchers.IO) {
+                            HistoryRepository.resolveVerifiedVideoForEvent(event)
+                        }
                     }
 
                     if (photoExists) {
@@ -582,20 +826,42 @@ fun FallHistoryScreen(
                     }
 
                     if (!playableVideo.isNullOrBlank()) {
-                        Button(
-                            onClick = { playVideoEvent = event },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                            shape = RoundedCornerShape(21.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "▶ Watch Recorded Fall Video",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Button(
+                                onClick = { playVideoEvent = event },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(21.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                            ) {
+                                Text(
+                                    text = "▶ Play Video",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.downloadVideoToDownloads(context, playableVideo.orEmpty(), event.incidentId)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(21.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PulseTeal),
+                            ) {
+                                Text(
+                                    text = "↓ Download",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     } else {
                         Surface(
@@ -902,14 +1168,47 @@ fun FallHistoryScreen(
     }
 
     val vidEvent = playVideoEvent
-    val vidTarget = vidEvent?.let { HistoryRepository.resolveVerifiedVideoForEvent(it) }
+    val vidTarget by produceState<String?>(
+        initialValue = null,
+        key1 = vidEvent?.incidentId,
+        key2 = vidEvent?.videoPath,
+        key3 = vidEvent?.videoUrl,
+    ) {
+        value = vidEvent?.let {
+            withContext(Dispatchers.IO) { HistoryRepository.resolveVerifiedVideoForEvent(it) }
+        }
+    }
     if (vidEvent != null && !vidTarget.isNullOrBlank()) {
         IncidentVideoPlayerDialog(
             incidentId = vidEvent.incidentId,
-            videoPathOrUrl = vidTarget,
+            videoPathOrUrl = vidTarget.orEmpty(),
             title = "Incident Video · ${vidEvent.personName.ifBlank { "Recording" }}",
             subtitle = "${vidEvent.incidentId} · ${vidEvent.dateString}",
             onDismiss = { playVideoEvent = null },
+        )
+    }
+
+    deleteConfirmEvent?.let { ev ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteConfirmEvent = null },
+            title = { Text("Delete Fall Recording?", fontWeight = FontWeight.Bold, color = TextPrimary) },
+            text = { Text("This will remove the event record (${ev.incidentId.ifBlank { ev.dateString }}) from your history.", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteEvent(ev.id)
+                        deleteConfirmEvent = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                ) {
+                    Text("Delete", color = Color.White)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deleteConfirmEvent = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
         )
     }
 }

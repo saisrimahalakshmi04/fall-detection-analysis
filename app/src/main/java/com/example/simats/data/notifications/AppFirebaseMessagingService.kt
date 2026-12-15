@@ -17,13 +17,13 @@ import com.example.simats.data.repository.ProfileRepository
 import com.example.simats.data.repository.SessionManager
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -59,7 +59,7 @@ class AppFirebaseMessagingService : FirebaseMessagingService() {
         fun sendTokenToBackend(email: String, token: String) {
             if (email.isBlank() || token.isBlank()) return
             CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
-                val client = OkHttpClient()
+                val client = BackendConfig.httpClient
                 val payload = JSONObject().apply {
                     put("email", email)
                     put("fcm_token", token)
@@ -69,7 +69,7 @@ class AppFirebaseMessagingService : FirebaseMessagingService() {
                 }
                 val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
-                for (base in BackendConfig.getPreferredBaseUrls()) {
+                for (base in BackendConfig.resolveBaseUrls()) {
                     try {
                         val req = Request.Builder()
                             .url("$base/device/register_token.php")
@@ -86,7 +86,8 @@ class AppFirebaseMessagingService : FirebaseMessagingService() {
                             }
                         }
                     } catch (e: Exception) {
-                        BackendConfig.markUrlFailed(base)
+                        if (e is CancellationException) throw e
+                        BackendConfig.markUrlFailed(base, e)
                     }
                 }
             }

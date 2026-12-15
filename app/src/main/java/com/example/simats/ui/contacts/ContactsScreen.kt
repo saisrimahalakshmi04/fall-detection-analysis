@@ -2,7 +2,11 @@ package com.example.simats.ui.contacts
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.simats.ui.components.ClinicalBottomNavBar
+import com.example.simats.ui.theme.CardBorder
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -118,8 +122,8 @@ fun ContactsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 76.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(bottom = 84.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header Bar
@@ -262,6 +266,7 @@ fun ContactsScreen(
                             },
                         shape = RoundedCornerShape(20.dp),
                         color = Color.White,
+                        border = BorderStroke(1.dp, CardBorder),
                         shadowElevation = 2.dp,
                     ) {
                         Column(
@@ -294,18 +299,22 @@ fun ContactsScreen(
 
                                     Spacer(modifier = Modifier.width(12.dp))
 
-                                    Column {
+                                    Column(modifier = Modifier.padding(end = 8.dp)) {
                                         Text(
                                             text = contact.name,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             text = contact.relation,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Normal,
                                             color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -534,16 +543,17 @@ fun ContactsScreen(
         }
 
         // Bottom Navigation Bar
-        DashboardBottomNavBar(
+        ClinicalBottomNavBar(
             selectedTab = uiState.selectedTab,
             onTabSelected = { tab ->
                 viewModel.onTabSelected(tab)
                 when (tab) {
                     DashboardTab.HOME -> onNavigateHome()
+                    DashboardTab.HEALTH, DashboardTab.REPORTS -> onNavigateReports()
                     DashboardTab.HISTORY -> onNavigateHistory()
-                    DashboardTab.REPORTS -> onNavigateReports()
-                    DashboardTab.ALERTS -> onNavigateAlerts()
+                    DashboardTab.NOTIFICATIONS, DashboardTab.ALERTS -> onNavigateAlerts()
                     DashboardTab.PROFILE -> onNavigateProfile()
+                    DashboardTab.MEDICATIONS -> onNavigateHome()
                 }
             },
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -559,8 +569,8 @@ fun ContactsScreen(
                 viewModel.clearMessages()
                 showAddDialog = false
             },
-            onSave = { name, cc, phone, relation, isPrimary ->
-                viewModel.addContact(name, cc, phone, relation, isPrimary) {
+            onSave = { name, cc, phone, relation, isPrimary, shareLocation ->
+                viewModel.addContact(name, cc, phone, relation, isPrimary, shareLocation) {
                     showAddDialog = false
                 }
             },
@@ -577,8 +587,8 @@ fun ContactsScreen(
                 viewModel.clearMessages()
                 editingContact = null
             },
-            onSave = { name, cc, phone, relation, isPrimary ->
-                viewModel.updateContact(editTarget.id, name, cc, phone, relation, isPrimary) {
+            onSave = { name, cc, phone, relation, isPrimary, shareLocation ->
+                viewModel.updateContact(editTarget.id, name, cc, phone, relation, isPrimary, shareLocation) {
                     editingContact = null
                 }
             },
@@ -626,7 +636,7 @@ private fun AddEditEmergencyContactDialog(
     isSaving: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onSave: (name: String, countryCode: String, phone: String, relationship: String, isPrimary: Boolean) -> Unit,
+    onSave: (name: String, countryCode: String, phone: String, relationship: String, isPrimary: Boolean, shareLocation: Boolean) -> Unit,
 ) {
     val isEdit = initialContact != null
     var name by remember(initialContact?.id) { mutableStateOf(initialContact?.name.orEmpty()) }
@@ -634,6 +644,7 @@ private fun AddEditEmergencyContactDialog(
     var phone by remember(initialContact?.id) { mutableStateOf(initialContact?.phoneNumber.orEmpty()) }
     var relation by remember(initialContact?.id) { mutableStateOf(initialContact?.relation ?: "Parent") }
     var isPrimary by remember(initialContact?.id) { mutableStateOf(initialContact?.isPrimary ?: false) }
+    var shareLocation by remember(initialContact?.id) { mutableStateOf(initialContact?.shareLocation ?: true) }
 
     val countryPresets = listOf("+91", "+1", "+44", "+61", "+971")
     val relationPresets = listOf("Parent", "Guardian", "Spouse", "Son", "Daughter", "Friend", "Doctor")
@@ -801,6 +812,25 @@ private fun AddEditEmergencyContactDialog(
                 }
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Share Emergency Location", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(text = "Include live GPS link in SOS alerts", fontSize = 11.sp, color = TextSecondary)
+                    }
+                    Switch(
+                        checked = shareLocation,
+                        onCheckedChange = { shareLocation = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = PulseTeal,
+                        ),
+                    )
+                }
+
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
@@ -819,7 +849,7 @@ private fun AddEditEmergencyContactDialog(
                     }
 
                     Button(
-                        onClick = { onSave(name, countryCode, phone, relation, isPrimary) },
+                        onClick = { onSave(name, countryCode, phone, relation, isPrimary, shareLocation) },
                         enabled = !isSaving,
                         modifier = Modifier
                             .weight(1.2f)

@@ -9,19 +9,14 @@ data class DeviceItem(
 
 class DeviceRepository {
     fun getDiscoveredDevices(): List<DeviceItem> {
-        return listOf(
+        return CctvRepository.camerasFlow.value.map { cam ->
+            val online = cam.connectionStatus.equals("CONNECTED", ignoreCase = true)
             DeviceItem(
-                id = "1",
-                name = "FallGuard Smart Band S1",
-                description = "Battery 94% · Bluetooth connected",
-                isConnected = true,
-            ),
-            DeviceItem(
-                id = "2",
-                name = "FallGuard Home Radar Pod",
-                description = "Tap to pair",
-                isConnected = false,
-            ),
-        )
+                id = cam.id,
+                name = cam.cameraName,
+                description = "${cam.roomName.ifBlank { "Home" }} · ${if (online) "Online" else "Disconnected"}",
+                isConnected = online,
+            )
+        }
     }
 }

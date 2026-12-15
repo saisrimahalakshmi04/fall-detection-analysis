@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import com.example.simats.ui.theme.CardBorder
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -795,6 +797,7 @@ fun ActionRecognitionStreamCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
+        border = BorderStroke(1.dp, CardBorder),
         shadowElevation = 2.dp,
     ) {
         Column(
@@ -1184,9 +1187,10 @@ fun CctvCameraSelectorRow(
             onClick = onAddCameraClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
-            shape = RoundedCornerShape(22.dp),
+                .height(46.dp),
+            shape = RoundedCornerShape(23.dp),
             color = Color(0xFFEBF7F5),
+            border = BorderStroke(1.dp, Color(0xFF99F6E4)),
             shadowElevation = 0.5.dp,
         ) {
             Row(
@@ -1306,23 +1310,26 @@ fun CctvLiveVideoPlayer(
     onError: (String?) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val isRtsp = remember(playableUrl) {
-        playableUrl.startsWith("rtsp://", ignoreCase = true)
+    var activeStreamUrl by remember(playableUrl) { mutableStateOf(playableUrl) }
+    var triedFallbackStream2 by remember(playableUrl) { mutableStateOf(false) }
+
+    val isRtsp = remember(activeStreamUrl) {
+        activeStreamUrl.startsWith("rtsp://", ignoreCase = true)
     }
-    val isMjpeg = remember(playableUrl) {
+    val isMjpeg = remember(activeStreamUrl) {
         !isRtsp && (
-            playableUrl.contains("/mjpeg/", ignoreCase = true) ||
-            playableUrl.contains("type=mjpeg", ignoreCase = true) ||
-            playableUrl.contains(".mjpg", ignoreCase = true) ||
-            playableUrl.contains("stream.php", ignoreCase = true)
+            activeStreamUrl.contains("/mjpeg/", ignoreCase = true) ||
+            activeStreamUrl.contains("type=mjpeg", ignoreCase = true) ||
+            activeStreamUrl.contains(".mjpg", ignoreCase = true) ||
+            activeStreamUrl.contains("stream.php", ignoreCase = true)
         )
     }
 
     if (isMjpeg) {
         var currentBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-        LaunchedEffect(playableUrl, isPlaying) {
-            if (!isPlaying || playableUrl.isBlank()) {
+        LaunchedEffect(activeStreamUrl, isPlaying) {
+            if (!isPlaying || activeStreamUrl.isBlank()) {
                 onBufferingChange(false)
                 return@LaunchedEffect
             }
@@ -1340,7 +1347,7 @@ fun CctvLiveVideoPlayer(
                 while (isActive && isPlaying && retryCount < 10) {
                     try {
                         val request = Request.Builder()
-                            .url(playableUrl)
+                            .url(activeStreamUrl)
                             .addHeader("ngrok-skip-browser-warning", "true")
                             .addHeader("User-Agent", "SafeFallAndroid/1.0")
                             .build()
@@ -1426,7 +1433,7 @@ fun CctvLiveVideoPlayer(
             }
         }
     } else {
-        val exoPlayer = remember(context, playableUrl) {
+        val exoPlayer = remember(context, activeStreamUrl) {
             val builder = ExoPlayer.Builder(context)
 
             if (isRtsp) {
@@ -1434,7 +1441,7 @@ fun CctvLiveVideoPlayer(
                 val rtspMediaSource = RtspMediaSource.Factory()
                     .setForceUseRtpTcp(true)
                     .setTimeoutMs(10000)
-                    .createMediaSource(MediaItem.fromUri(playableUrl))
+                    .createMediaSource(MediaItem.fromUri(activeStreamUrl))
 
                 builder.build().apply {
                     setMediaSource(rtspMediaSource)
@@ -1445,6 +1452,11 @@ fun CctvLiveVideoPlayer(
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
+                            if (!triedFallbackStream2 && activeStreamUrl.contains("/stream1", ignoreCase = true)) {
+                                triedFallbackStream2 = true
+                                activeStreamUrl = activeStreamUrl.replace("/stream1", "/stream2", ignoreCase = true)
+                                return
+                            }
                             onBufferingChange(false)
                             onError("RTSP stream error: ${error.localizedMessage ?: "Connection dropped"}")
                         }
@@ -1469,7 +1481,7 @@ fun CctvLiveVideoPlayer(
                 builder.setMediaSourceFactory(mediaSourceFactory)
                     .build()
                     .apply {
-                        setMediaItem(MediaItem.fromUri(playableUrl))
+                        setMediaItem(MediaItem.fromUri(activeStreamUrl))
                         playWhenReady = isPlaying
                         addListener(object : Player.Listener {
                             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1545,19 +1557,19 @@ fun LiveCctvStreamCard(
     var isPlayerBuffering by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(monitoringStatus, playableUrl) {
+        playerError = null
+    }
+    val effectiveError = cameraError ?: playerError
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(260.dp)
+            .height(256.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(Color(0xFF0F172A)),
     ) {
         val isLiveFeedActive = camera != null &&
-                monitoringStatus == CctvMonitoringStatus.ACTIVE &&
-                (isFramesReceived || playableUrl.isNotBlank()) &&
-                !isPrivacyModeOn &&
-                playableUrl.isNotBlank() &&
-                playerError == null
                 monitoringStatus == CctvMonitoringStatus.ACTIVE &&
                 isFramesReceived &&
                 !isPrivacyModeOn &&
@@ -1689,7 +1701,7 @@ fun LiveCctvStreamCard(
                         Box(contentAlignment = Alignment.Center) {
                             VideoCameraIcon(
                                 modifier = Modifier.size(24.dp),
-                                color = if (cameraError != null) Color(0xFFF87171) else Color.White,
+                                color = if (effectiveError != null) Color(0xFFF87171) else Color.White,
                             )
                         }
                     }
@@ -1700,7 +1712,7 @@ fun LiveCctvStreamCard(
                         text = when {
                             camera == null -> "No CCTV Camera Connected"
                             monitoringStatus == CctvMonitoringStatus.CONNECTING -> "Connecting to CCTV Stream..."
-                            cameraError != null -> "${camera.cameraName} Disconnected"
+                            effectiveError != null -> "${camera.cameraName} Disconnected"
                             monitoringStatus == CctvMonitoringStatus.PAUSED -> "${camera.cameraName} Paused"
                             monitoringStatus == CctvMonitoringStatus.STOPPED -> "${camera.cameraName} Ready"
                             else -> "${camera.cameraName} Ready"
@@ -1715,14 +1727,14 @@ fun LiveCctvStreamCard(
 
                     Text(
                         text = when {
-                            cameraError != null -> cameraError
+                            effectiveError != null -> effectiveError
                             camera == null -> "Please connect your CCTV camera first to view live footage."
-                            monitoringStatus == CctvMonitoringStatus.CONNECTING -> "Verifying RTSP stream & live frames via Python service..."
+                            monitoringStatus == CctvMonitoringStatus.CONNECTING -> "Verifying RTSP stream & live frames..."
                             monitoringStatus == CctvMonitoringStatus.PAUSED -> "Monitoring paused. Tap RESUME MONITORING below."
                             else -> "RTSP: ${camera.rtspUrlMasked.ifBlank { "${camera.ipAddress}:${camera.port}" }} · Tap ENABLE CCTV MONITORING"
                         },
                         fontSize = 11.sp,
-                        color = if (cameraError != null) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.72f),
+                        color = if (effectiveError != null) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.72f),
                         textAlign = TextAlign.Center,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -1773,7 +1785,8 @@ fun LiveCctvStreamCard(
         Surface(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(12.dp),
+                .padding(12.dp)
+                .widthIn(max = 170.dp),
             shape = CircleShape,
             color = when {
                 isPrivacyModeOn -> Color(0xFF475569)
@@ -1798,6 +1811,8 @@ fun LiveCctvStreamCard(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
@@ -1873,15 +1888,18 @@ fun LiveCctvStreamCard(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(12.dp),
+                    .padding(12.dp)
+                    .widthIn(max = 210.dp),
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.6f),
+                color = Color.Black.copy(alpha = 0.65f),
             ) {
                 Text(
                     text = "${camera.cameraName} · ${if (isLiveFeedActive) "$resolution @ $fps fps" else "${camera.ipAddress}:${camera.port}"}",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 )
             }
@@ -2016,10 +2034,12 @@ fun CctvMonitoringControlsSection(
                         ),
                     ) {
                         Text(
-                            text = "PAUSE MONITORING",
+                            text = "PAUSE",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
 
@@ -2035,10 +2055,12 @@ fun CctvMonitoringControlsSection(
                         ),
                     ) {
                         Text(
-                            text = "STOP MONITORING",
+                            text = "STOP",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFDC2626),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -2066,10 +2088,12 @@ fun CctvMonitoringControlsSection(
                             Spacer(modifier = Modifier.width(6.dp))
                         }
                         Text(
-                            text = "RESUME MONITORING",
+                            text = "RESUME",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = PulseTeal,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
 
@@ -2085,10 +2109,12 @@ fun CctvMonitoringControlsSection(
                         ),
                     ) {
                         Text(
-                            text = "STOP MONITORING",
+                            text = "STOP",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFFDC2626),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -2098,9 +2124,10 @@ fun CctvMonitoringControlsSection(
         // Privacy Mode Control Banner
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = Color.White,
-            shadowElevation = 1.dp,
+            border = BorderStroke(1.dp, CardBorder),
+            shadowElevation = 2.dp,
         ) {
             Row(
                 modifier = Modifier
@@ -2282,7 +2309,11 @@ fun AddEditCctvCameraDialog(
     var showPassword by remember { mutableStateOf(false) }
     var streamPath by remember {
         mutableStateOf(
-            if (camera?.rtspUrl?.contains("stream2") == true || camera?.stream2Url?.isNotBlank() == true) "stream2" else "stream1"
+            when {
+                camera?.preferredStream?.equals("stream2", ignoreCase = true) == true -> "stream2"
+                camera?.rtspUrl?.contains("/stream2", ignoreCase = true) == true -> "stream2"
+                else -> "stream1"
+            },
         )
     }
     var rtspUrl by remember { mutableStateOf(camera?.directRtspUrl?.ifBlank { camera.rtspUrlMasked }.orEmpty()) }

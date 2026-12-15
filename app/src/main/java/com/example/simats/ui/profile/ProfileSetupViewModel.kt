@@ -3,6 +3,7 @@ package com.example.simats.ui.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.data.repository.UserProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,18 +27,22 @@ class ProfileSetupViewModel(
             phoneNumber = profile.phoneNumber,
             homeAddress = profile.homeAddress,
             email = profile.email,
+            role = profile.role.ifBlank { SessionManager.getInstance()?.getSession()?.role ?: "PATIENT" },
+            patientCode = profile.patientCode.ifBlank { SessionManager.getInstance()?.getSession()?.patientCode.orEmpty() },
+            bloodGroup = profile.bloodGroup,
+            medicalConditions = profile.medicalConditions,
+            allergies = profile.allergies,
+            emergencyMedicalInfo = profile.emergencyMedicalInfo,
+            medicalHistory = profile.medicalHistory,
+            medicalPrecautions = profile.medicalPrecautions,
+            emergencyMedicines = profile.emergencyMedicines,
+            relationshipLabel = profile.relationshipLabel.ifBlank { "Family Caregiver" },
         ),
     )
     val uiState: StateFlow<ProfileSetupUiState> = _uiState.asStateFlow()
 
     fun onFullNameChanged(value: String) {
-        _uiState.update {
-            it.copy(
-                fullName = value,
-                initials = calculateInitials(value),
-                errorMessage = null,
-            )
-        }
+        _uiState.update { it.copy(fullName = value, initials = calculateInitials(value), errorMessage = null) }
     }
 
     fun onDateOfBirthChanged(value: String) {
@@ -56,18 +61,61 @@ class ProfileSetupViewModel(
         _uiState.update { it.copy(homeAddress = value, errorMessage = null) }
     }
 
+    fun onBloodGroupChanged(value: String) {
+        _uiState.update { it.copy(bloodGroup = value, errorMessage = null) }
+    }
+
+    fun onMedicalConditionsChanged(value: String) {
+        _uiState.update { it.copy(medicalConditions = value, errorMessage = null) }
+    }
+
+    fun onAllergiesChanged(value: String) {
+        _uiState.update { it.copy(allergies = value, errorMessage = null) }
+    }
+
+    fun onEmergencyMedicalInfoChanged(value: String) {
+        _uiState.update { it.copy(emergencyMedicalInfo = value, errorMessage = null) }
+    }
+
+    fun onMedicalHistoryChanged(value: String) {
+        _uiState.update { it.copy(medicalHistory = value, errorMessage = null) }
+    }
+
+    fun onMedicalPrecautionsChanged(value: String) {
+        _uiState.update { it.copy(medicalPrecautions = value, errorMessage = null) }
+    }
+
+    fun onEmergencyMedicinesChanged(value: String) {
+        _uiState.update { it.copy(emergencyMedicines = value, errorMessage = null) }
+    }
+
+    fun onRelationshipLabelChanged(value: String) {
+        _uiState.update { it.copy(relationshipLabel = value, errorMessage = null) }
+    }
+
     fun loadCurrentProfile() {
         val current = profileRepository.getUserProfile()
+        val session = SessionManager.getInstance()?.getSession()
         _uiState.update {
             it.copy(
-                initials = calculateInitials(current.fullName),
+                initials = calculateInitials(current.fullName.ifBlank { session?.userName.orEmpty() }),
                 profilePhotoUri = current.profilePhotoUri,
-                fullName = current.fullName,
+                fullName = current.fullName.ifBlank { session?.userName.orEmpty() },
                 dateOfBirth = current.dateOfBirth,
                 gender = current.gender,
-                phoneNumber = current.phoneNumber,
+                phoneNumber = current.phoneNumber.ifBlank { session?.userPhone.orEmpty() },
                 homeAddress = current.homeAddress,
-                email = current.email,
+                email = current.email.ifBlank { session?.userEmail.orEmpty() },
+                role = current.role.ifBlank { session?.role ?: "PATIENT" },
+                patientCode = current.patientCode.ifBlank { session?.patientCode.orEmpty() },
+                bloodGroup = current.bloodGroup,
+                medicalConditions = current.medicalConditions,
+                allergies = current.allergies,
+                emergencyMedicalInfo = current.emergencyMedicalInfo,
+                medicalHistory = current.medicalHistory,
+                medicalPrecautions = current.medicalPrecautions,
+                emergencyMedicines = current.emergencyMedicines,
+                relationshipLabel = current.relationshipLabel.ifBlank { "Family Caregiver" },
                 errorMessage = null,
                 isLoading = false,
                 isSaved = false,
@@ -76,9 +124,7 @@ class ProfileSetupViewModel(
     }
 
     fun onProfilePhotoSelected(uri: String) {
-        _uiState.update {
-            it.copy(profilePhotoUri = uri, errorMessage = null)
-        }
+        _uiState.update { it.copy(profilePhotoUri = uri, errorMessage = null) }
     }
 
     fun onSaveChanges(onSuccess: () -> Unit) {
@@ -92,7 +138,8 @@ class ProfileSetupViewModel(
             return
         }
 
-        val updatedProfile = UserProfile(
+        val existing = profileRepository.getUserProfile()
+        val updatedProfile = existing.copy(
             fullName = state.fullName.trim(),
             dateOfBirth = state.dateOfBirth.trim(),
             gender = state.gender.trim(),
@@ -100,6 +147,16 @@ class ProfileSetupViewModel(
             homeAddress = state.homeAddress.trim(),
             profilePhotoUri = state.profilePhotoUri,
             email = state.email,
+            role = state.role,
+            patientCode = state.patientCode,
+            bloodGroup = state.bloodGroup.trim(),
+            medicalConditions = state.medicalConditions.trim(),
+            allergies = state.allergies.trim(),
+            emergencyMedicalInfo = state.emergencyMedicalInfo.trim(),
+            medicalHistory = state.medicalHistory.trim(),
+            medicalPrecautions = state.medicalPrecautions.trim(),
+            emergencyMedicines = state.emergencyMedicines.trim(),
+            relationshipLabel = state.relationshipLabel.trim(),
         )
 
         viewModelScope.launch {

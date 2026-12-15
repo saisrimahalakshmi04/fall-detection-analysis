@@ -1,29 +1,42 @@
 package com.example.simats.data.repository
 
 data class UserProfileData(
-    val categoryText: String = "PERSONAL CARE SPACE",
+    val categoryText: String = "ACCOUNT PROFILE",
     val title: String = "Your profile",
-    val initials: String = "EW",
-    val name: String = "Eleanor Williams",
-    val ageAndId: String = "72 years · Patient ID EW-2048",
-    val statusBadge: String = "Profile complete",
+    val initials: String = "U",
+    val name: String = "User",
+    val ageAndId: String = "Profile",
+    val roleLabel: String = "Patient",
+    val isCaregiver: Boolean = false,
+    val patientCode: String = "",
+    val statusBadge: String = "Active account",
     val editButtonText: String = "Edit Profile",
-    val email: String = "eleanor.williams@email.com",
-    val phone: String = "+1 (415) 555-0124",
-    val address: String = "24 Maple Avenue, San Francisco",
+    val email: String = "",
+    val phone: String = "",
+    val address: String = "",
     val profilePhotoUri: String? = null,
-    val dateOfBirth: String = "14 Aug 1954",
-    val gender: String = "Woman",
-    val sectionTitle: String = "My care connections",
-    val careCircleTitle: String = "Care circle",
-    val careCircleSubtitle: String = "Sarah & James · 2 trusted contacts",
+    val dateOfBirth: String = "",
+    val gender: String = "",
+    val bloodGroup: String = "",
+    val medicalConditions: String = "",
+    val allergies: String = "",
+    val emergencyMedicalInfo: String = "",
+    val medicalHistory: String = "",
+    val medicalPrecautions: String = "",
+    val emergencyMedicines: String = "",
+    val medicalQrConsent: Boolean = true,
+    val relationshipLabel: String = "",
+    val sectionTitle: String = "Care connections & account",
+    val careCircleTitle: String = "Emergency contacts",
+    val careCircleSubtitle: String = "Manage SOS emergency contacts",
     val settingsTitle: String = "Settings & preferences",
     val settingsSubtitle: String = "Privacy, accessibility and account",
-    val footerNote: String = "Member since September 2026 - Demo profile",
+    val footerNote: String = "Safe Fall · Elderly Care Monitoring",
 )
 
 class UserProfileRepository(
     private val profileRepository: ProfileRepository = ProfileRepository(),
+    private val sessionManager: SessionManager? = SessionManager.getInstance(),
 ) {
     fun getUserProfileData(): UserProfileData {
         val profile = profileRepository.getUserProfile()
@@ -31,19 +44,56 @@ class UserProfileRepository(
     }
 
     fun fromUserProfile(profile: UserProfile): UserProfileData {
-        val initials = calculateInitials(profile.fullName)
-        val ageString = calculateAgeString(profile.dateOfBirth)
+        val session = sessionManager?.getSession()
+        val name = profile.fullName.ifBlank { session?.userName.orEmpty() }.ifBlank { "User" }
+        val initials = calculateInitials(name)
+        val roleRaw = profile.role.ifBlank { session?.role.orEmpty() }.ifBlank { "PATIENT" }
+        val isCaregiver = roleRaw.equals("CAREGIVER", ignoreCase = true)
+        val pCode = profile.patientCode.ifBlank { session?.patientCode.orEmpty() }
+        val ageStr = if (profile.age != null && profile.age > 0) {
+            "${profile.age} years"
+        } else {
+            calculateAgeString(profile.dateOfBirth)
+        }
+
+        val subtitleParts = buildList {
+            if (isCaregiver) {
+                add("Caregiver")
+                if (profile.relationshipLabel.isNotBlank()) add(profile.relationshipLabel)
+            } else {
+                if (ageStr.isNotBlank()) add(ageStr)
+                if (pCode.isNotBlank()) add("Patient ID: $pCode")
+            }
+        }
+
+        val contactsCount = ContactsRepository.getCurrentContacts().size
+
         return UserProfileData(
+            categoryText = if (isCaregiver) "CAREGIVER PROFILE" else "PATIENT PROFILE",
             initials = initials,
-            name = profile.fullName,
-            ageAndId = "$ageString · Patient ID $initials-2048",
-            phone = profile.phoneNumber,
-            address = profile.homeAddress,
-            profilePhotoUri = profile.profilePhotoUri,
-            email = profile.email,
-            dateOfBirth = profile.dateOfBirth,
-            gender = profile.gender,
+            name = name,
+            ageAndId = subtitleParts.joinToString(" · ").ifBlank { if (isCaregiver) "Caregiver Account" else "Patient Account" },
+            roleLabel = if (isCaregiver) "Caregiver" else "Patient",
+            isCaregiver = isCaregiver,
+            patientCode = pCode,
+            statusBadge = if (profile.email.isNotBlank()) "Verified Account" else "Incomplete Profile",
             editButtonText = "Edit Profile",
+            email = profile.email.ifBlank { session?.userEmail.orEmpty() },
+            phone = profile.phoneNumber.ifBlank { session?.userPhone.orEmpty() }.ifBlank { "Not added" },
+            address = profile.homeAddress.ifBlank { "Not added" },
+            profilePhotoUri = profile.profilePhotoUri,
+            dateOfBirth = profile.dateOfBirth.ifBlank { "Not specified" },
+            gender = profile.gender.ifBlank { "Not specified" },
+            bloodGroup = profile.bloodGroup,
+            medicalConditions = profile.medicalConditions,
+            allergies = profile.allergies,
+            emergencyMedicalInfo = profile.emergencyMedicalInfo,
+            medicalHistory = profile.medicalHistory,
+            medicalPrecautions = profile.medicalPrecautions,
+            emergencyMedicines = profile.emergencyMedicines,
+            medicalQrConsent = profile.medicalQrConsent,
+            relationshipLabel = profile.relationshipLabel.ifBlank { "Family Caregiver" },
+            careCircleSubtitle = "$contactsCount SOS emergency contact${if (contactsCount == 1) "" else "s"}",
         )
     }
 
@@ -66,6 +116,6 @@ class UserProfileRepository(
                 return "$age years"
             }
         }
-        return "72 years"
+        return ""
     }
 }

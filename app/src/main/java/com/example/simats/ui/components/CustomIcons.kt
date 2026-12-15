@@ -1275,3 +1275,75 @@ fun MessageChatIcon(
         drawPath(path = bubble, color = color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun QrScannerIcon(
+    modifier: Modifier = Modifier,
+    color: Color = PrimaryBlue,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.09f
+        val arm = w * 0.22f
+        val pad = w * 0.12f
+
+        // Top-left corner
+        drawLine(color, Offset(pad, pad), Offset(pad + arm, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(pad, pad), Offset(pad, pad + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+        // Top-right corner
+        drawLine(color, Offset(w - pad - arm, pad), Offset(w - pad, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w - pad, pad), Offset(w - pad, pad + arm), strokeWidth = stroke, cap = StrokeCap.Round)
+        // Bottom-left corner
+        drawLine(color, Offset(pad, h - pad), Offset(pad + arm, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(pad, h - pad - arm), Offset(pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        // Bottom-right corner
+        drawLine(color, Offset(w - pad - arm, h - pad), Offset(w - pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(color, Offset(w - pad, h - pad - arm), Offset(w - pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+
+        // Inner QR squares
+        val box = w * 0.17f
+        drawRect(color = color, topLeft = Offset(w * 0.27f, h * 0.27f), size = Size(box, box), style = Stroke(width = stroke * 0.85f))
+        drawRect(color = color, topLeft = Offset(w * 0.56f, h * 0.27f), size = Size(box, box), style = Stroke(width = stroke * 0.85f))
+        drawRect(color = color, topLeft = Offset(w * 0.27f, h * 0.56f), size = Size(box, box), style = Stroke(width = stroke * 0.85f))
+        drawRect(color = color, topLeft = Offset(w * 0.58f, h * 0.58f), size = Size(box * 0.85f, box * 0.85f))
+
+        // Horizontal scan laser accent
+        drawLine(
+            color = PulseTeal,
+            start = Offset(w * 0.20f, h * 0.50f),
+            end = Offset(w * 0.80f, h * 0.50f),
+            strokeWidth = stroke * 0.75f,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+fun QrCodePassIcon(
+    modifier: Modifier = Modifier,
+    color: Color = PrimaryBlue,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.085f
+        val finder = w * 0.28f
+
+        // 3 classic QR finder squares
+        drawRect(color = color, topLeft = Offset(w * 0.14f, h * 0.14f), size = Size(finder, finder), style = Stroke(width = stroke))
+        drawRect(color = color, topLeft = Offset(w * 0.58f, h * 0.14f), size = Size(finder, finder), style = Stroke(width = stroke))
+        drawRect(color = color, topLeft = Offset(w * 0.14f, h * 0.58f), size = Size(finder, finder), style = Stroke(width = stroke))
+
+        // Inner dots + bottom-right data modules
+        val dot = w * 0.10f
+        drawRect(color = color, topLeft = Offset(w * 0.23f, h * 0.23f), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w * 0.67f, h * 0.23f), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w * 0.23f, h * 0.67f), size = Size(dot, dot))
+
+        drawRect(color = color, topLeft = Offset(w * 0.56f, h * 0.56f), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w * 0.74f, h * 0.56f), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w * 0.56f, h * 0.74f), size = Size(dot, dot))
+        drawRect(color = color, topLeft = Offset(w * 0.74f, h * 0.74f), size = Size(dot, dot))
+    }
+}

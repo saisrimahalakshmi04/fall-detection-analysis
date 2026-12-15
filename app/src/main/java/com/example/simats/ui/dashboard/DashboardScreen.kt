@@ -5,14 +5,18 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +24,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.simats.ui.components.ClinicalBottomNavBar
+import com.example.simats.ui.components.SafeFallLogo
+import com.example.simats.ui.theme.CardBorder
+import com.example.simats.ui.theme.HeroNavyEnd
+import com.example.simats.ui.theme.HeroNavyStart
+import com.example.simats.ui.theme.SuccessBg
+import com.example.simats.ui.theme.TagBackground
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +70,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.simats.data.repository.HealthSummary
 import com.example.simats.data.repository.LocationHelper
+import com.example.simats.data.repository.MedicalQrCodec
+import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.SessionManager
+import com.example.simats.ui.components.QrCodePassIcon
 import com.example.simats.ui.components.BarChartIcon
 import com.example.simats.ui.components.BellIcon
 import com.example.simats.ui.components.ClockHistoryIcon
@@ -93,6 +111,9 @@ fun DashboardScreen(
     onNavigateContacts: () -> Unit = {},
     onNavigateSosConfirmation: () -> Unit = {},
     onNavigateSafeZone: () -> Unit = {},
+    onNavigateHealth: () -> Unit = onNavigateReports,
+    onNavigateFallVideos: () -> Unit = onNavigateHistory,
+    onNavigateMedicalQr: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val summary = uiState.healthSummary
@@ -141,42 +162,83 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 70.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(bottom = 82.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Header Bar
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = dynamicDate,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextTeal,
-                    letterSpacing = 0.5.sp,
-                )
-
+            // Header Bar with Official Safe Fall Logo
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                ) {
+                    SafeFallLogo(
+                        size = 44.dp,
+                        cornerRadius = 12.dp,
+                        elevation = 3.dp,
+                        innerPadding = 2.dp,
+                    )
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column {
+                        Text(
+                            text = dynamicDate,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextTeal,
+                            letterSpacing = 0.6.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Hello, ${summary.userName.ifBlank { "User" }}",
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+
+                // Quick Medical QR & Notification Bell
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Hello, ${summary.userName.ifBlank { "User" }}",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        border = BorderStroke(1.dp, CardBorder),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onNavigateMedicalQr() },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            QrCodePassIcon(
+                                modifier = Modifier.size(19.dp),
+                                color = PrimaryBlue,
+                            )
+                        }
+                    }
 
                     // Notification Bell with dynamic unread count badge
                     Box {
                         Surface(
                             shape = CircleShape,
                             color = Color.White,
+                            border = BorderStroke(1.dp, CardBorder),
                             shadowElevation = 2.dp,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .clickable { onNavigateAlerts() },
                         ) {
@@ -192,8 +254,9 @@ fun DashboardScreen(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(15.dp)
-                                    .background(Color(0xFFDC2626), CircleShape),
+                                    .size(16.dp)
+                                    .background(Color(0xFFDC2626), CircleShape)
+                                    .border(1.5.dp, Color.White, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -245,19 +308,231 @@ fun DashboardScreen(
                 onEditClick = { showSafetyDialog = true },
             )
 
+            // My Medical QR Code Section (Patient Only — Immediately visible above the fold)
+            val qrStatus = uiState.medicalQrStatus
+            val currentProfile by ProfileRepository.userProfileFlow.collectAsState()
+            val session = remember { SessionManager.getInstance(context).getSession() }
+            val qrPatientName = currentProfile.fullName.ifBlank { session.userName }.ifBlank { "Patient" }
+            val qrPatientCode = currentProfile.patientCode.ifBlank { session.patientCode }.ifBlank {
+                session.userId.toIntOrNull()?.let { "SF-${1000 + it}" } ?: "Patient Account"
+            }
+            val qrConsentEnabled = qrStatus?.consentEnabled ?: true
+            val qrActive = qrStatus?.hasActiveToken == true && !qrStatus.qrPayload.isNullOrBlank()
+            val qrBitmap = remember(qrStatus?.qrPayload) {
+                qrStatus?.qrPayload?.takeIf { it.isNotBlank() }?.let {
+                    MedicalQrCodec.generateQrBitmap(it, 600)?.asImageBitmap()
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                shadowElevation = 2.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = TagBackground,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    QrCodePassIcon(modifier = Modifier.size(22.dp), color = PrimaryBlue)
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "My Medical QR Code",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = "Show to your caregiver to scan",
+                                    fontSize = 11.sp,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+
+                        val (qBg, qFg, qLabel) = when {
+                            !qrConsentEnabled -> Triple(Color(0xFFF1F5F9), TextSecondary, "Sharing Off")
+                            qrActive -> Triple(Color(0xFFDCFCE7), PulseTeal, "Active")
+                            else -> Triple(Color(0xFFEDF5FF), PrimaryBlue, "Not Generated")
+                        }
+                        Surface(shape = CircleShape, color = qBg) {
+                            Text(
+                                text = qLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = qFg,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    if (uiState.isQrLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = PrimaryBlue, modifier = Modifier.size(30.dp))
+                        }
+                    } else if (qrConsentEnabled && qrActive && qrBitmap != null) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onNavigateMedicalQr() }
+                                    .background(Color.White, RoundedCornerShape(16.dp))
+                                    .border(1.5.dp, Color(0xFFCBD5E1), RoundedCornerShape(16.dp))
+                                    .padding(12.dp),
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap,
+                                    contentDescription = "Medical QR Code for $qrPatientName",
+                                    modifier = Modifier.size(180.dp),
+                                )
+                            }
+                            Text(
+                                text = qrPatientName,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "Patient ID: $qrPatientCode · Status: Active",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PrimaryBlue,
+                            )
+                            Text(
+                                text = "Show this QR code to your authorized caregiver to access your medical profile.",
+                                fontSize = 11.sp,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+
+                        uiState.qrFeedbackMessage?.let { msg ->
+                            Text(msg, fontSize = 11.sp, color = PulseTeal, fontWeight = FontWeight.Medium)
+                        }
+                        uiState.qrErrorMessage?.let { err ->
+                            Text(err, fontSize = 11.sp, color = Color(0xFFDC2626), fontWeight = FontWeight.Medium)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.refreshPatientQrCode() },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Refresh QR Code", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.sharePatientQrCode(context) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Share QR Code", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.savePatientQrImage(context) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text("Save QR Image", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PulseTeal)
+                            }
+                            Button(
+                                onClick = onNavigateMedicalQr,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                            ) {
+                                Text("Open QR Screen", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Generate your unique medical QR code so linked caregivers can instantly view your conditions, medications, treatments, appointments, and emergency profile.",
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            lineHeight = 17.sp,
+                        )
+                        uiState.qrErrorMessage?.let { err ->
+                            Text(err, fontSize = 11.sp, color = Color(0xFFDC2626), fontWeight = FontWeight.Medium)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { viewModel.generatePatientQrCode() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                            ) {
+                                QrCodePassIcon(modifier = Modifier.size(16.dp), color = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Generate My QR Code", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = onNavigateMedicalQr,
+                                modifier = Modifier.height(46.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("Open", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Vitals Stats Row (Heart Rate & Blood Oxygen)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Heart Rate Card (Clickable to Edit)
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable { showHeartRateDialog = true },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = Color.White,
+                    border = BorderStroke(1.dp, CardBorder),
                     shadowElevation = 2.dp,
                 ) {
                     Column(
@@ -272,29 +547,40 @@ fun DashboardScreen(
                             Text(
                                 text = "Heart rate",
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontWeight = FontWeight.SemiBold,
                                 color = TextSecondary,
                             )
-                            EcgPulseIcon(
-                                modifier = Modifier.size(16.dp),
-                                color = PulseTeal,
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = SuccessBg,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    EcgPulseIcon(
+                                        modifier = Modifier.size(15.dp),
+                                        color = PulseTeal,
+                                    )
+                                }
+                            }
                         }
 
                         Row(verticalAlignment = Alignment.Bottom) {
+                            val hrBlank = summary.heartRate.isBlank()
                             Text(
-                                text = summary.heartRate,
-                                fontSize = 28.sp,
+                                text = if (hrBlank) "Unavailable" else summary.heartRate,
+                                fontSize = if (hrBlank) 18.sp else 26.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
+                                color = if (hrBlank) TextSecondary else TextPrimary,
                             )
-                            Text(
-                                text = " ${summary.heartRateUnit}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(bottom = 3.dp),
-                            )
+                            if (!hrBlank) {
+                                Text(
+                                    text = " ${summary.heartRateUnit}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(bottom = 3.dp),
+                                )
+                            }
                         }
 
                         Row(
@@ -307,6 +593,8 @@ fun DashboardScreen(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = TextTeal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             Text(
@@ -322,10 +610,12 @@ fun DashboardScreen(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable { showBloodOxygenDialog = true },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = Color.White,
+                    border = BorderStroke(1.dp, CardBorder),
                     shadowElevation = 2.dp,
                 ) {
                     Column(
@@ -340,29 +630,40 @@ fun DashboardScreen(
                             Text(
                                 text = "Blood oxygen",
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontWeight = FontWeight.SemiBold,
                                 color = TextSecondary,
                             )
-                            DiamondHeartIcon(
-                                modifier = Modifier.size(16.dp),
-                                color = PulseTeal,
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = TagBackground,
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    DiamondHeartIcon(
+                                        modifier = Modifier.size(15.dp),
+                                        color = PrimaryBlue,
+                                    )
+                                }
+                            }
                         }
 
                         Row(verticalAlignment = Alignment.Bottom) {
+                            val spo2Blank = summary.bloodOxygen.isBlank()
                             Text(
-                                text = summary.bloodOxygen,
-                                fontSize = 28.sp,
+                                text = if (spo2Blank) "Unavailable" else summary.bloodOxygen,
+                                fontSize = if (spo2Blank) 18.sp else 26.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
+                                color = if (spo2Blank) TextSecondary else TextPrimary,
                             )
-                            Text(
-                                text = " ${summary.bloodOxygenUnit}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(bottom = 3.dp),
-                            )
+                            if (!spo2Blank) {
+                                Text(
+                                    text = " ${summary.bloodOxygenUnit}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(bottom = 3.dp),
+                                )
+                            }
                         }
 
                         Row(
@@ -373,8 +674,10 @@ fun DashboardScreen(
                             Text(
                                 text = summary.bloodOxygenStatus,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontWeight = FontWeight.Medium,
                                 color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
                             Text(
@@ -403,28 +706,28 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // Care Hub Item 1: Live Monitor
+                    // Care Hub Item 1: Health Readings
                     CareHubCard(
-                        title = "Live monitor",
-                        subtitle = if (summary.isMonitoringActive) "Active" else "Paused",
-                        icon = { VideoCameraIcon(modifier = Modifier.size(20.dp), color = PrimaryBlue) },
-                        onClick = onNavigateLiveMonitor,
+                        title = "Health",
+                        subtitle = if (summary.bpFormatted != "Unavailable") summary.bpFormatted else "SpO₂ · BP · HR",
+                        icon = { EcgPulseIcon(modifier = Modifier.size(20.dp), color = PrimaryBlue) },
+                        onClick = onNavigateHealth,
                         modifier = Modifier.weight(1f),
                     )
 
-                    // Care Hub Item 2: Fall History
+                    // Care Hub Item 2: Fall Videos
                     CareHubCard(
-                        title = "Fall history",
-                        subtitle = "Review",
-                        icon = { ClockHistoryIcon(modifier = Modifier.size(20.dp), color = PrimaryBlue) },
-                        onClick = onNavigateHistory,
+                        title = "Fall videos",
+                        subtitle = "Recordings",
+                        icon = { VideoCameraIcon(modifier = Modifier.size(20.dp), color = PrimaryBlue) },
+                        onClick = onNavigateFallVideos,
                         modifier = Modifier.weight(1f),
                     )
 
                     // Care Hub Item 3: Reports
                     CareHubCard(
                         title = "Reports",
-                        subtitle = "Vitals",
+                        subtitle = "PDF Export",
                         icon = { BarChartIcon(modifier = Modifier.size(20.dp), color = PrimaryBlue) },
                         onClick = onNavigateReports,
                         modifier = Modifier.weight(1f),
@@ -555,10 +858,11 @@ fun DashboardScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { onNavigateMedication() },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = Color.White,
+                border = BorderStroke(1.dp, CardBorder),
                 shadowElevation = 2.dp,
             ) {
                 Row(
@@ -706,10 +1010,11 @@ fun DashboardScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable { onNavigateContacts() },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = Color.White,
+                    border = BorderStroke(1.dp, CardBorder),
                     shadowElevation = 2.dp,
                 ) {
                     Row(
@@ -800,17 +1105,20 @@ fun DashboardScreen(
             }
         }
 
-        // Bottom Navigation Bar
-        DashboardBottomNavBar(
+        // Bottom Navigation Bar (Patient 5 tabs: Home, Health, Medications, Notifications, Profile)
+        ClinicalBottomNavBar(
             selectedTab = DashboardTab.HOME,
             onTabSelected = { tab ->
                 viewModel.onTabSelected(tab)
+                when (tab) {
+                    DashboardTab.HOME -> Unit
+                    DashboardTab.HEALTH, DashboardTab.REPORTS, DashboardTab.HISTORY -> onNavigateHealth()
+                    DashboardTab.MEDICATIONS -> onNavigateMedication()
+                    DashboardTab.NOTIFICATIONS, DashboardTab.ALERTS -> onNavigateAlerts()
+                    DashboardTab.PROFILE -> onNavigateProfile()
+                }
             },
             modifier = Modifier.align(Alignment.BottomCenter),
-            onNavigateProfile = onNavigateProfile,
-            onNavigateHistory = onNavigateHistory,
-            onNavigateReports = onNavigateReports,
-            onNavigateAlerts = onNavigateAlerts,
         )
     }
 
@@ -1019,14 +1327,20 @@ private fun SafetyHeroCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable { onEditClick() },
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF0F2548),
-        shadowElevation = 4.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        shadowElevation = 5.dp,
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier
+                .background(
+                    brush = Brush.linearGradient(
+                        colors = listOf(HeroNavyStart, HeroNavyEnd),
+                    ),
+                )
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1101,41 +1415,54 @@ private fun CareHubCard(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable { onClick() },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         color = Color.White,
+        border = BorderStroke(1.dp, CardBorder),
         shadowElevation = 2.dp,
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 14.dp, horizontal = 6.dp),
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            icon()
+            Surface(
+                shape = CircleShape,
+                color = TagBackground,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    icon()
+                }
+            }
             Text(
                 text = title,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Surface(
                 shape = CircleShape,
-                color = if (subtitle == "Active") Color(0xFFDCFCE7) else Color(0xFFF1F5F9),
+                color = if (subtitle == "Active") SuccessBg else Color(0xFFF1F5F9),
             ) {
                 Text(
                     text = subtitle,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (subtitle == "Active") PulseTeal else TextSecondary,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
         }
     }
 }
 
+@Suppress("unused")
 @Composable
 private fun DashboardBottomNavBar(
     selectedTab: DashboardTab,

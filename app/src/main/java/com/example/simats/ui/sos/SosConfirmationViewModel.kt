@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.simats.data.repository.ContactsRepository
 import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.data.repository.SosConfirmationRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,7 +49,8 @@ class SosConfirmationViewModel(
     }
 
     fun refreshContacts() {
-        val email = ProfileRepository.getCurrentProfile().email.trim()
+        val email = SessionManager.getInstance()?.getSession()?.effectivePatientEmail?.takeIf { it.isNotBlank() }
+            ?: ProfileRepository.getCurrentProfile().email.trim()
         if (email.isBlank()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }

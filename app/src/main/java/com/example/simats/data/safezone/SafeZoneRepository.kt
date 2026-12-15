@@ -6,6 +6,7 @@ import com.example.simats.data.repository.ContactsRepository
 import com.example.simats.data.repository.DeviceLocation
 import com.example.simats.data.repository.NotificationTagType
 import com.example.simats.data.repository.NotificationsRepository
+import com.example.simats.data.repository.PatientLocationSyncRepository
 import com.example.simats.data.repository.ProfileRepository
 import com.example.simats.data.repository.SessionManager
 import com.example.simats.ui.auth.LoggedInUser
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,19 +46,53 @@ class SafeZoneRepository(
         @Volatile
         private var lastExitAlertEpochMs = 0L
 
+        @Volatile
+        private var lastUploadedGpsEpochMs = 0L
+
         private const val EXIT_ALERT_COOLDOWN_MS = 60_000L // 1 minute cooldown to prevent duplicate alerts
+        private const val GPS_UPLOAD_THROTTLE_MS = 6_000L
 
         @Volatile
         private var isLoaded = false
+
+        @Volatile
+        private var loadedUserEmail: String = ""
+
+        @Volatile
+        private var lastGeocodedLat: Double = Double.NaN
+
+        @Volatile
+        private var lastGeocodedLng: Double = Double.NaN
+
+        fun clearInMemoryCache() {
+            isLoaded = false
+            loadedUserEmail = ""
+            isOutsideZoneAlertSent = false
+            lastExitAlertEpochMs = 0L
+            lastUploadedGpsEpochMs = 0L
+            lastGeocodedLat = Double.NaN
+            lastGeocodedLng = Double.NaN
+            _configFlow.value = null
+            _statusFlow.value = SafeZoneStatus.UNCONFIGURED
+            _eventsFlow.value = emptyList()
+            _dashboardStateFlow.value = SafeZoneDashboardState()
+        }
 
         fun getCurrentConfig(): SafeZoneConfig? = _configFlow.value
         fun getCurrentStatus(): SafeZoneStatus = _statusFlow.value
         fun getCurrentState(): SafeZoneDashboardState = _dashboardStateFlow.value
     }
 
-    suspend fun loadSafeZoneData(email: String) {
-        val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }
-        if (sessionManager != null && userEmail.isNotBlank()) {
+    suspend fun loadSafeZoneData(email: String, forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
+        val session = sessionManager?.getSession()
+        val userEmail = email.ifBlank { session?.effectivePatientEmail.orEmpty() }.ifBlank { ProfileRepository.getCurrentProfile().email }
+        val actorEmail = session?.actorEmail.orEmpty()
+        if (userEmail.isBlank()) return@withContext
+        if (isLoaded && !forceRefresh && loadedUserEmail.equals(userEmail, ignoreCase = true)) {
+            return@withContext
+        }
+        loadedUserEmail = userEmail
+        if (sessionManager != null) {
             val configJson = sessionManager.loadJsonData("safe_zone_config", userEmail)
             val savedConfig = SafeZoneConfig.fromJson(configJson)
             if (savedConfig != null) {
@@ -68,14 +104,145 @@ class SafeZoneRepository(
             if (savedEvents.isNotEmpty()) {
                 _eventsFlow.value = savedEvents
             }
-
-            updateDashboardState()
-            isLoaded = true
         }
+
+        val syncRepo = PatientLocationSyncRepository()
+        val (remoteCfg, remoteEvents) = syncRepo.fetchSafeZoneRemote(userEmail, actorEmail)
+        if (remoteCfg != null) {
+            _configFlow.value = remoteCfg
+            sessionManager?.saveJsonData("safe_zone_config", userEmail, remoteCfg.toJson())
+        }
+        if (remoteEvents.isNotEmpty()) {
+            _eventsFlow.value = remoteEvents
+            sessionManager?.saveJsonData("safe_zone_events", userEmail, SafeZoneEvent.listToJson(remoteEvents))
+        }
+
+        if (session?.isCaregiver == true) {
+            val remoteState = syncRepo.fetchPatientLocationState(userEmail, actorEmail, limit = 15)
+            val latestLoc = remoteState.latest
+            if (latestLoc != null) {
+                val placeFromRemote = DetailedPlaceInfo(
+                    street = latestLoc.streetAddress.ifBlank { "Not available" },
+                    area = latestLoc.area.ifBlank { "Not available" },
+                    city = latestLoc.city.ifBlank { "Not available" },
+                    district = latestLoc.district.ifBlank { "Not available" },
+                    state = latestLoc.state.ifBlank { "Not available" },
+                    country = latestLoc.country.ifBlank { "Not available" },
+                    pinCode = latestLoc.pinCode.ifBlank { "Not available" },
+                    latitude = latestLoc.latitude,
+                    longitude = latestLoc.longitude,
+                    formattedAddress = latestLoc.addressText.ifBlank { "Coordinates: ${latestLoc.latitude}, ${latestLoc.longitude}" },
+                )
+                val tsLabel = if (latestLoc.recordedEpochMs > 0L) {
+                    SimpleDateFormat("dd MMM · h:mm:ss a", Locale.ENGLISH).format(Date(latestLoc.recordedEpochMs))
+                } else {
+                    latestLoc.recordedAt
+                }
+                evaluatePositionAgainstConfig(
+                    latitude = latestLoc.latitude,
+                    longitude = latestLoc.longitude,
+                    resolvedAddress = latestLoc.addressText,
+                    accuracyMeters = latestLoc.accuracyMeters,
+                    updateEpochMillis = latestLoc.recordedEpochMs,
+                    isPatientOnline = remoteState.isOnline,
+                    isPatientSharingEnabled = remoteState.isSharingEnabled,
+                    lastSyncedAtText = tsLabel,
+                    placeInfo = placeFromRemote,
+                )
+            } else {
+                _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
+                    currentLatitude = null,
+                    currentLongitude = null,
+                    isPatientOnline = false,
+                    isPatientSharingEnabled = remoteState.isSharingEnabled,
+                    currentAddress = if (!remoteState.isSharingEnabled) {
+                        "Patient paused location sharing"
+                    } else {
+                        "Waiting for patient device GPS..."
+                    },
+                )
+            }
+        } else {
+            val cached = syncRepo.loadCachedLocation(userEmail)
+            if (cached != null && _dashboardStateFlow.value.currentLatitude == null) {
+                evaluatePositionAgainstConfig(
+                    latitude = cached.latitude,
+                    longitude = cached.longitude,
+                    resolvedAddress = cached.addressText,
+                    accuracyMeters = cached.accuracyMeters,
+                    updateEpochMillis = cached.recordedEpochMs,
+                    isPatientOnline = false,
+                    isPatientSharingEnabled = syncRepo.loadSharingPreference(userEmail),
+                )
+            }
+        }
+
+        updateDashboardState()
+        isLoaded = true
+    }
+
+    private fun evaluatePositionAgainstConfig(
+        latitude: Double,
+        longitude: Double,
+        resolvedAddress: String = "",
+        accuracyMeters: Float = 0f,
+        updateEpochMillis: Long = System.currentTimeMillis(),
+        isPatientOnline: Boolean = true,
+        isPatientSharingEnabled: Boolean = true,
+        lastSyncedAtText: String = "",
+        placeInfo: DetailedPlaceInfo? = null,
+    ) {
+        val config = _configFlow.value
+        val resolvedPlace = placeInfo?.takeIf { it.isValid } ?: _dashboardStateFlow.value.currentPlace
+        if (config == null || !config.isConfigured) {
+            _statusFlow.value = SafeZoneStatus.UNCONFIGURED
+            _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
+                currentLatitude = latitude,
+                currentLongitude = longitude,
+                accuracyMeters = accuracyMeters,
+                currentAddress = resolvedAddress.ifBlank { _dashboardStateFlow.value.currentAddress },
+                currentPlace = resolvedPlace,
+                lastUpdateEpochMillis = updateEpochMillis,
+                lastSyncedAtText = lastSyncedAtText.ifBlank {
+                    SimpleDateFormat("h:mm:ss a", Locale.ENGLISH).format(Date(updateEpochMillis))
+                },
+                isPatientOnline = isPatientOnline,
+                isPatientSharingEnabled = isPatientSharingEnabled,
+                status = SafeZoneStatus.UNCONFIGURED,
+            )
+            return
+        }
+        val results = FloatArray(1)
+        Location.distanceBetween(config.latitude, config.longitude, latitude, longitude, results)
+        val distanceFromCenter = results[0]
+        val isInside = distanceFromCenter <= config.radiusMeters
+        val distanceFromBoundary = if (isInside) config.radiusMeters - distanceFromCenter else distanceFromCenter - config.radiusMeters
+        val newStatus = if (!config.isEnabled) SafeZoneStatus.DISABLED else if (isInside) SafeZoneStatus.SAFE else SafeZoneStatus.OUTSIDE_SAFE_ZONE
+        _statusFlow.value = newStatus
+        _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
+            config = config,
+            status = newStatus,
+            currentLatitude = latitude,
+            currentLongitude = longitude,
+            accuracyMeters = accuracyMeters,
+            currentAddress = resolvedAddress.ifBlank { _dashboardStateFlow.value.currentAddress },
+            currentPlace = resolvedPlace,
+            distanceFromCenterMeters = distanceFromCenter,
+            distanceFromBoundaryMeters = distanceFromBoundary,
+            lastUpdateEpochMillis = updateEpochMillis,
+            lastSyncedAtText = lastSyncedAtText.ifBlank {
+                SimpleDateFormat("h:mm:ss a", Locale.ENGLISH).format(Date(updateEpochMillis))
+            },
+            isPatientOnline = isPatientOnline,
+            isPatientSharingEnabled = isPatientSharingEnabled,
+            events = _eventsFlow.value,
+        )
     }
 
     suspend fun saveSafeZoneConfig(email: String, config: SafeZoneConfig) {
-        val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }
+        val session = sessionManager?.getSession()
+        val userEmail = email.ifBlank { session?.effectivePatientEmail.orEmpty() }.ifBlank { ProfileRepository.getCurrentProfile().email }
+        val actorEmail = session?.actorEmail.orEmpty()
         _configFlow.value = config
         if (sessionManager != null && userEmail.isNotBlank()) {
             sessionManager.saveJsonData("safe_zone_config", userEmail, config.toJson())
@@ -83,6 +250,9 @@ class SafeZoneRepository(
         // Reset exit state when config is saved/changed
         isOutsideZoneAlertSent = false
         updateDashboardState()
+        scope.launch {
+            PatientLocationSyncRepository().saveSafeZoneRemote(userEmail, actorEmail, config)
+        }
     }
 
     suspend fun toggleSafeZoneEnabled(email: String, isEnabled: Boolean) {
@@ -108,17 +278,27 @@ class SafeZoneRepository(
         longitude: Double,
         accuracyMeters: Float = 0f,
     ) {
+        val session = sessionManager?.getSession()
+        // Never allow Caregiver's own phone GPS to overwrite Patient coordinates
+        if (session?.isCaregiver == true) return
+        if (latitude == 0.0 && longitude == 0.0) return
+
         val config = _configFlow.value
+        val nowMs = System.currentTimeMillis()
+        val nowLabel = SimpleDateFormat("h:mm:ss a", Locale.ENGLISH).format(Date(nowMs))
 
         if (config == null || !config.isConfigured) {
             _statusFlow.value = SafeZoneStatus.UNCONFIGURED
             _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
                 currentLatitude = latitude,
                 currentLongitude = longitude,
-                lastUpdateEpochMillis = System.currentTimeMillis(),
+                accuracyMeters = accuracyMeters,
+                lastUpdateEpochMillis = nowMs,
+                lastSyncedAtText = nowLabel,
+                isPatientOnline = true,
                 status = SafeZoneStatus.UNCONFIGURED,
             )
-            resolveCurrentAddress(context, latitude, longitude)
+            resolveAndSyncLocation(context, latitude, longitude, accuracyMeters, nowMs)
             return
         }
 
@@ -127,10 +307,13 @@ class SafeZoneRepository(
             _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
                 currentLatitude = latitude,
                 currentLongitude = longitude,
-                lastUpdateEpochMillis = System.currentTimeMillis(),
+                accuracyMeters = accuracyMeters,
+                lastUpdateEpochMillis = nowMs,
+                lastSyncedAtText = nowLabel,
+                isPatientOnline = true,
                 status = SafeZoneStatus.DISABLED,
             )
-            resolveCurrentAddress(context, latitude, longitude)
+            resolveAndSyncLocation(context, latitude, longitude, accuracyMeters, nowMs)
             return
         }
 
@@ -158,13 +341,16 @@ class SafeZoneRepository(
             status = newStatus,
             currentLatitude = latitude,
             currentLongitude = longitude,
+            accuracyMeters = accuracyMeters,
             distanceFromCenterMeters = distanceFromCenter,
             distanceFromBoundaryMeters = distanceFromBoundary,
-            lastUpdateEpochMillis = System.currentTimeMillis(),
+            lastUpdateEpochMillis = nowMs,
+            lastSyncedAtText = nowLabel,
+            isPatientOnline = true,
             events = _eventsFlow.value,
         )
 
-        resolveCurrentAddress(context, latitude, longitude)
+        resolveAndSyncLocation(context, latitude, longitude, accuracyMeters, nowMs)
 
         // Handle State Transitions
         if (!isInside) {
@@ -181,6 +367,84 @@ class SafeZoneRepository(
                 triggerReturnAlert(context, latitude, longitude, distanceFromCenter)
             }
         }
+    }
+
+    private fun resolveAndSyncLocation(
+        context: Context,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float,
+        nowMs: Long,
+    ) {
+        val session = sessionManager?.getSession()
+        val patientEmail = session?.userEmail?.ifBlank { ProfileRepository.getCurrentProfile().email }
+            ?: ProfileRepository.getCurrentProfile().email
+        if (patientEmail.isBlank()) return
+
+        val shouldGeocode = _dashboardStateFlow.value.currentAddress.startsWith("Waiting") ||
+            _dashboardStateFlow.value.currentAddress.startsWith("Locating") ||
+            lastGeocodedLat.isNaN() ||
+            run {
+                val d = FloatArray(1)
+                Location.distanceBetween(lastGeocodedLat, lastGeocodedLng, latitude, longitude, d)
+                d[0] >= 15f
+            }
+
+        val shouldUpload = (nowMs - lastUploadedGpsEpochMs >= GPS_UPLOAD_THROTTLE_MS)
+        if (shouldUpload) {
+            lastUploadedGpsEpochMs = nowMs
+        }
+
+        scope.launch {
+            if (shouldGeocode) {
+                lastGeocodedLat = latitude
+                lastGeocodedLng = longitude
+                try {
+                    val placeService = SafeZonePlaceService(context)
+                    val detailed = placeService.getDetailedAddress(latitude, longitude)
+                    if (detailed.isValid) {
+                        _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
+                            currentPlace = detailed,
+                            currentAddress = detailed.formattedAddress,
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+
+            if (shouldUpload) {
+                val curPlace = _dashboardStateFlow.value.currentPlace
+                val geo = com.example.simats.data.repository.GeocodedAddress(
+                    streetAddress = curPlace.street.takeIf { it != "Not available" }.orEmpty(),
+                    area = curPlace.area.takeIf { it != "Not available" }.orEmpty(),
+                    city = curPlace.city.takeIf { it != "Not available" }.orEmpty(),
+                    district = curPlace.district.takeIf { it != "Not available" }.orEmpty(),
+                    state = curPlace.state.takeIf { it != "Not available" }.orEmpty(),
+                    postalCode = curPlace.pinCode.takeIf { it != "Not available" }.orEmpty(),
+                    country = curPlace.country.takeIf { it != "Not available" }.orEmpty(),
+                    fullLine = _dashboardStateFlow.value.currentAddress,
+                )
+                PatientLocationSyncRepository().uploadPatientLocation(
+                    patientEmail = patientEmail,
+                    latitude = latitude,
+                    longitude = longitude,
+                    accuracyMeters = accuracyMeters,
+                    addressText = _dashboardStateFlow.value.currentAddress,
+                    geocoded = geo,
+                    recordedEpochMs = nowMs,
+                )
+            }
+        }
+    }
+
+    fun setHasNotificationPermission(hasPerm: Boolean) {
+        _dashboardStateFlow.value = _dashboardStateFlow.value.copy(hasNotificationPermission = hasPerm)
+    }
+
+    fun onRemotePlaceResolved(detailed: DetailedPlaceInfo) {
+        _dashboardStateFlow.value = _dashboardStateFlow.value.copy(
+            currentPlace = detailed,
+            currentAddress = detailed.formattedAddress,
+        )
     }
 
     private fun resolveCurrentAddress(context: Context, latitude: Double, longitude: Double) {
@@ -275,6 +539,9 @@ class SafeZoneRepository(
             if (_dashboardStateFlow.value.isFamilyAlertEnabled) {
                 dispatchContactAlert(userName, latitude, longitude, dateStr, mapsUrl, distanceOutside, addressSummary)
             }
+            if (email.isNotBlank()) {
+                PatientLocationSyncRepository().logSafeZoneEventRemote(email, exitEvent)
+            }
         }
     }
 
@@ -331,6 +598,9 @@ class SafeZoneRepository(
                         tagType = NotificationTagType.SAFE,
                     )
                 } catch (_: Exception) {}
+            }
+            if (email.isNotBlank()) {
+                PatientLocationSyncRepository().logSafeZoneEventRemote(email, enterEvent)
             }
         }
     }

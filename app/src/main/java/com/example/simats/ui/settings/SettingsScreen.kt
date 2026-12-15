@@ -1,6 +1,11 @@
 package com.example.simats.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import com.example.simats.ui.components.ClinicalBottomNavBar
+import com.example.simats.ui.theme.CardBorder
+import com.example.simats.ui.theme.HeroNavyEnd
+import com.example.simats.ui.theme.HeroNavyStart
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,8 +98,8 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 70.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(bottom = 82.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header Bar
@@ -126,6 +131,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = Color.White,
+                border = BorderStroke(1.dp, CardBorder),
                 shadowElevation = 2.dp,
             ) {
                 Column(
@@ -207,6 +213,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = Color.White,
+                border = BorderStroke(1.dp, CardBorder),
                 shadowElevation = 2.dp,
             ) {
                 Column(
@@ -356,12 +363,18 @@ fun SettingsScreen(
             // Dark Navy Logout Confirmation Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF0F294A),
-                shadowElevation = 4.dp,
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                shadowElevation = 5.dp,
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier
+                        .background(
+                            brush = Brush.linearGradient(
+                                colors = listOf(HeroNavyStart, HeroNavyEnd),
+                            ),
+                        )
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Row(
@@ -447,7 +460,7 @@ fun SettingsScreen(
         }
 
         // Bottom Navigation Bar
-        DashboardBottomNavBar(
+        ClinicalBottomNavBar(
             selectedTab = DashboardTab.PROFILE,
             onTabSelected = { tab ->
                 viewModel.onTabSelected(tab)

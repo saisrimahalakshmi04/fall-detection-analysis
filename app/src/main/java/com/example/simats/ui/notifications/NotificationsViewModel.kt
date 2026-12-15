@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.simats.data.repository.NotificationFilter
 import com.example.simats.data.repository.NotificationsRepository
 import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.ui.dashboard.DashboardTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,10 +33,16 @@ class NotificationsViewModel(
         refreshData()
     }
 
+    private fun resolveOwnEmail(): String {
+        val own = SessionManager.getInstance()?.getSession()?.actorEmail.orEmpty().trim()
+        return own.ifBlank { ProfileRepository.getCurrentProfile().email.trim() }
+    }
+
     fun refreshData() {
-        val email = ProfileRepository.getCurrentProfile().email
+        val email = resolveOwnEmail()
+        if (email.isBlank()) return
         viewModelScope.launch {
-            repository.loadNotifications(email)
+            repository.loadNotifications(email, forceRefresh = true)
         }
     }
 
@@ -48,14 +55,16 @@ class NotificationsViewModel(
     }
 
     fun markAsRead(id: String) {
-        val email = ProfileRepository.getCurrentProfile().email
+        val email = resolveOwnEmail()
+        if (email.isBlank()) return
         viewModelScope.launch {
             repository.markAsRead(email, id)
         }
     }
 
     fun markAllAsRead() {
-        val email = ProfileRepository.getCurrentProfile().email
+        val email = resolveOwnEmail()
+        if (email.isBlank()) return
         viewModelScope.launch {
             repository.markAllAsRead(email)
         }

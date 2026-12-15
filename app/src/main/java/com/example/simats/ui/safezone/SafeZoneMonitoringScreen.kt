@@ -2,20 +2,13 @@ package com.example.simats.ui.safezone
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
-import android.location.LocationManager
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.os.Looper
-import android.provider.Settings
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -44,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -64,7 +58,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -73,44 +66,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import com.example.simats.data.repository.CallTarget
 import com.example.simats.data.repository.LocationHelper
 import com.example.simats.data.safezone.DetailedPlaceInfo
 import com.example.simats.data.safezone.LocationSearchResult
+import com.example.simats.data.safezone.SafeZoneConfig
+import com.example.simats.data.safezone.SafeZoneDashboardState
 import com.example.simats.data.safezone.SafeZoneEvent
+import com.example.simats.data.safezone.SafeZoneRepository
 import com.example.simats.data.safezone.SafeZoneStatus
 import com.example.simats.ui.components.LocationPinIcon
 import com.example.simats.ui.components.NavigationArrowIcon
+import com.example.simats.ui.components.PhoneIcon
 import com.example.simats.ui.components.ShieldCheckIcon
 import com.example.simats.ui.components.SirenAlertIcon
 import com.example.simats.ui.components.TopBackBar
 import com.example.simats.ui.theme.BackgroundEnd
 import com.example.simats.ui.theme.BackgroundMiddle
 import com.example.simats.ui.theme.BackgroundStart
+import com.example.simats.ui.theme.CardBorder
 import com.example.simats.ui.theme.PrimaryBlue
 import com.example.simats.ui.theme.PulseTeal
 import com.example.simats.ui.theme.TextPrimary
 import com.example.simats.ui.theme.TextSecondary
 import com.example.simats.ui.theme.TextTeal
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.MapView
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.Circle
-import com.google.android.gms.maps.model.CircleOptions
-import com.google.android.gms.maps.model.LatLng
-import com.google.android.gms.maps.model.Marker
-import com.google.android.gms.maps.model.MarkerOptions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,6 +119,8 @@ fun SafeZoneMonitoringScreen(
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val isCaregiver = viewModel.isCaregiverAccount()
+    val patientName = viewModel.resolvePatientDisplayName()
 
     val dashboardState by viewModel.dashboardState.collectAsState()
     val config by viewModel.configState.collectAsState()
@@ -139,38 +137,24 @@ fun SafeZoneMonitoringScreen(
     val searchResults by viewModel.searchResults.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
 
-    val enableGoogleMaps by viewModel.enableGoogleMaps.collectAsState()
-    val mapType by viewModel.mapType.collectAsState()
+    val enableInteractiveMap by viewModel.enableInteractiveMap.collectAsState()
     val mapLoadStatus by viewModel.mapLoadStatus.collectAsState()
-    val mapLoadError by viewModel.mapLoadError.collectAsState()
-    val retryMapCount by viewModel.retryMapCount.collectAsState()
-
-    val apiDiagnosticMsg by viewModel.apiDiagnosticMessage.collectAsState()
-    val isTestingApi by viewModel.isTestingApi.collectAsState()
+    val permissionDeniedOnce by viewModel.permissionDeniedOnce.collectAsState()
 
     val isSaving by viewModel.isSaving.collectAsState()
     val message by viewModel.message.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
 
     var showManualCoordDialog by remember { mutableStateOf(false) }
-    var showApiHelpDialog by remember { mutableStateOf(false) }
     var manualLatInput by remember { mutableStateOf("") }
     var manualLngInput by remember { mutableStateOf("") }
-
-    val playServicesCode = remember {
-        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
-    }
-    val isPlayServicesAvailable = playServicesCode == ConnectionResult.SUCCESS
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         val granted = (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
             (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
-        viewModel.checkDeviceServices(context)
-        if (granted) {
-            viewModel.useCurrentLocation(context)
-        }
+        viewModel.onPermissionDialogResult(context, granted)
     }
 
     val backgroundPermissionLauncher = rememberLauncherForActivityResult(
@@ -179,9 +163,21 @@ fun SafeZoneMonitoringScreen(
         viewModel.checkDeviceServices(context)
     }
 
-    LaunchedEffect(Unit) {
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        viewModel.checkDeviceServices(context)
+    }
+
+    LaunchedEffect(isCaregiver) {
         viewModel.refresh(context)
-        if (!LocationHelper.hasLocationPermission(context)) {
+        if (isCaregiver) {
+            // Caregiver continuously polls linked patient's synced GPS every 5 seconds
+            while (true) {
+                delay(5_000L)
+                viewModel.refresh(context)
+            }
+        } else if (!LocationHelper.hasLocationPermission(context)) {
             locationPermissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -191,22 +187,21 @@ fun SafeZoneMonitoringScreen(
         }
     }
 
-    // Active live GPS updates to maintain accurate position
-    DisposableEffect(dashboardState.hasLocationPermission, dashboardState.isLocationUpdatesEnabled) {
-        if (!LocationHelper.hasLocationPermission(context) || !dashboardState.isLocationUpdatesEnabled) {
+    // Active FusedLocationProvider GPS updates on PATIENT device ONLY (never on Caregiver device)
+    DisposableEffect(isCaregiver, dashboardState.hasLocationPermission, dashboardState.isLocationUpdatesEnabled) {
+        if (isCaregiver || !LocationHelper.hasLocationPermission(context) || !dashboardState.isLocationUpdatesEnabled) {
             onDispose {}
         } else {
             val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
-                .setMinUpdateIntervalMillis(2_500L)
-                .setMinUpdateDistanceMeters(3f)
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 6_000L)
+                .setMinUpdateIntervalMillis(4_000L)
+                .setMinUpdateDistanceMeters(0f)
                 .build()
 
             val callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
                     val loc = result.lastLocation ?: return
-                    val safeRepo = com.example.simats.data.safezone.SafeZoneRepository()
-                    safeRepo.onLocationUpdated(context, loc.latitude, loc.longitude, loc.accuracy)
+                    SafeZoneRepository().onLocationUpdated(context, loc.latitude, loc.longitude, loc.accuracy)
                 }
             }
 
@@ -222,16 +217,34 @@ fun SafeZoneMonitoringScreen(
         }
     }
 
+    fun openMapsDirections(lat: Double, lng: Double) {
+        val navUri = Uri.parse(String.format(Locale.US, "google.navigation:q=%.6f,%.6f", lat, lng))
+        val mapsIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        try {
+            if (mapsIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(mapsIntent)
+            } else {
+                val webUri = Uri.parse(
+                    String.format(Locale.US, "https://www.google.com/maps/dir/?api=1&destination=%.6f,%.6f", lat, lng),
+                )
+                context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
+            }
+        } catch (_: Exception) {
+            val webUri = Uri.parse(
+                String.format(Locale.US, "https://www.google.com/maps/dir/?api=1&destination=%.6f,%.6f", lat, lng),
+            )
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        BackgroundStart,
-                        BackgroundMiddle,
-                        BackgroundEnd,
-                    ),
+                    colors = listOf(BackgroundStart, BackgroundMiddle, BackgroundEnd),
                 ),
             )
             .systemBarsPadding(),
@@ -243,7 +256,7 @@ fun SafeZoneMonitoringScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Header Bar
+            // Header
             Column(modifier = Modifier.fillMaxWidth()) {
                 TopBackBar(
                     onNavigateBack = onNavigateBack,
@@ -251,7 +264,7 @@ fun SafeZoneMonitoringScreen(
                 )
 
                 Text(
-                    text = "GEOFENCING & SAFETY",
+                    text = if (isCaregiver) "CAREGIVER · REAL-TIME TRACKING & GEOFENCE" else "GEOFENCING & REAL-TIME GPS",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextTeal,
@@ -262,13 +275,17 @@ fun SafeZoneMonitoringScreen(
 
                 Text(
                     text = "Safe Zone Monitoring",
-                    fontSize = 24.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                 )
 
                 Text(
-                    text = "Google Maps SDK · Real GPS · Boundary alerts",
+                    text = if (isCaregiver) {
+                        "Monitoring $patientName · Live GPS & Geofence Alerts"
+                    } else {
+                        "OpenStreetMap · Fused GPS · Safe Zone Boundary Alerts"
+                    },
                     fontSize = 13.sp,
                     color = TextSecondary,
                 )
@@ -340,49 +357,58 @@ fun SafeZoneMonitoringScreen(
                 }
             }
 
-            // System Readiness Notice (If GPS is off or permission missing)
-            if (!dashboardState.hasLocationPermission) {
+            // Patient-Only Permission & GPS Hardware Banners (Caregiver NEVER sees local permission prompts)
+            if (!isCaregiver && !dashboardState.hasLocationPermission) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     color = Color(0xFFFFFBEB),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE68A)),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Location Permission Required",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF92400E),
-                            )
-                            Text(
-                                text = "Allow location access to enable live GPS tracking.",
-                                fontSize = 11.sp,
-                                color = Color(0xFFB45309),
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    ),
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Text("Enable", fontSize = 12.sp, color = Color.White)
+                        Text(
+                            text = "Location Permission Required",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF92400E),
+                        )
+                        Text(
+                            text = "Grant location access so Safe Fall can monitor your GPS coordinates and alert caregivers if you leave the Safe Zone.",
+                            fontSize = 11.sp,
+                            color = Color(0xFFB45309),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        ),
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Allow Location", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            if (permissionDeniedOnce) {
+                                OutlinedButton(
+                                    onClick = { LocationHelper.openAppSettings(context) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Open Settings", fontSize = 12.sp, color = PrimaryBlue, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
-            } else if (!dashboardState.isGpsEnabled) {
+            } else if (!isCaregiver && !dashboardState.isGpsEnabled) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -402,7 +428,7 @@ fun SafeZoneMonitoringScreen(
                                 color = Color(0xFFDC2626),
                             )
                             Text(
-                                text = "Turn on device location in Android settings for accurate GPS.",
+                                text = "Turn on Android Location / GPS for accurate real-time coordinates.",
                                 fontSize = 11.sp,
                                 color = Color(0xFF991B1B),
                             )
@@ -412,25 +438,89 @@ fun SafeZoneMonitoringScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
                             shape = RoundedCornerShape(8.dp),
                         ) {
-                            Text("Turn On", fontSize = 12.sp, color = Color.White)
+                            Text("Turn On GPS", fontSize = 12.sp, color = Color.White)
                         }
                     }
                 }
             }
 
-            // Real-Time Status Hero Dashboard Card
+            // Real-Time Status Hero Card
             SafeZoneStatusDashboardCard(
                 dashboardState = dashboardState,
                 config = config,
                 status = status,
-                mapLoadStatus = mapLoadStatus,
+                isCaregiver = isCaregiver,
+                patientName = patientName,
                 onToggleMonitoring = { enabled ->
                     viewModel.toggleMonitoring(context, enabled)
                 },
-                onOpenApiHelp = { showApiHelpDialog = true },
             )
 
-            // Location Search Bar
+            // Quick Emergency Action Row: Call Contact / Patient & Get Directions to Patient
+            val callTarget: CallTarget? = viewModel.resolveCallTarget()
+            val patLat = dashboardState.currentLatitude
+            val patLng = dashboardState.currentLongitude
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (callTarget != null) {
+                            val dialUri = Uri.parse("tel:${callTarget.phoneNumber}")
+                            context.startActivity(Intent(Intent.ACTION_DIAL, dialUri))
+                        } else {
+                            viewModel.setCenterCoordinates(
+                                context,
+                                patLat ?: config?.latitude ?: 0.0,
+                                patLng ?: config?.longitude ?: 0.0,
+                            )
+                        }
+                    },
+                    enabled = callTarget != null,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    PhoneIcon(modifier = Modifier.size(16.dp), color = PrimaryBlue)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = callTarget?.label ?: "No Contact Phone",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (callTarget != null) PrimaryBlue else TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        val destLat = patLat ?: config?.latitude
+                        val destLng = patLng ?: config?.longitude
+                        if (destLat != null && destLng != null) {
+                            openMapsDirections(destLat, destLng)
+                        }
+                    },
+                    enabled = patLat != null && patLng != null,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PrimaryBlue,
+                        disabledContainerColor = Color(0xFFCBD5E1),
+                    ),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    NavigationArrowIcon(modifier = Modifier.size(16.dp), color = Color.White)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (patLat != null && patLng != null) "Get Directions" else "Waiting for GPS",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Location Search Bar for setting Safe Zone center
             LocationSearchBar(
                 query = searchQuery,
                 onQueryChange = { viewModel.onSearchQueryChanged(context, it) },
@@ -443,51 +533,51 @@ fun SafeZoneMonitoringScreen(
                 onClear = { viewModel.clearSearch() },
             )
 
-            // Official Google Maps Card with full Lifecycle & Controls
-            RealGoogleMapsContainer(
-                isMapsEnabled = enableGoogleMaps,
-                isPlayServicesAvailable = isPlayServicesAvailable,
-                mapType = mapType,
-                mapLoadStatus = mapLoadStatus,
-                retryCount = retryMapCount,
-                userLat = dashboardState.currentLatitude,
-                userLng = dashboardState.currentLongitude,
+            // Interactive OpenStreetMap with Live Moving Patient Marker + Safe Zone Geofence Circle
+            RealOpenStreetMapSafeZoneContainer(
+                isMapEnabled = enableInteractiveMap,
+                patientName = patientName,
+                patientLat = dashboardState.currentLatitude,
+                patientLng = dashboardState.currentLongitude,
+                isPatientOnline = dashboardState.isPatientOnline,
                 centerLat = editorLat ?: config?.latitude,
                 centerLng = editorLng ?: config?.longitude,
                 radiusMeters = editorRadius,
                 zoneName = editorZoneName,
-                isInside = status == SafeZoneStatus.SAFE,
-                hasLocationPermission = dashboardState.hasLocationPermission,
+                isInside = status != SafeZoneStatus.OUTSIDE_SAFE_ZONE,
                 cameraMoveEvents = viewModel.cameraMoveEvents,
-                onMapLoaded = { viewModel.onMapLoaded() },
-                onMapLoadError = { viewModel.onMapLoadFailed(it) },
-                onRetryMap = { viewModel.retryMap() },
-                onMapTypeChanged = { viewModel.setMapType(it) },
-                onMapClick = { latLng ->
-                    viewModel.setCenterCoordinates(context, latLng.latitude, latLng.longitude)
+                onMapTap = { lat, lng ->
+                    viewModel.setCenterCoordinates(context, lat, lng)
                 },
-                onMarkerDragEnd = { latLng ->
-                    viewModel.setCenterCoordinates(context, latLng.latitude, latLng.longitude)
+                onZoneCenterDragged = { lat, lng ->
+                    viewModel.setCenterCoordinates(context, lat, lng)
                 },
-                onRecenterCurrentLocation = {
-                    viewModel.useCurrentLocation(context)
+                onRecenter = {
+                    viewModel.recenterOnLivePatientOrCenter(context)
                 },
-                onOpenCloudConsole = {
-                    try {
-                        val url = "https://console.cloud.google.com/apis/library/maps-android-backend.googleapis.com?project=fall-b2b64"
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (_: Exception) {}
-                },
-                onOpenApiHelp = { showApiHelpDialog = true },
             )
 
-            // Exact Place Details Card
+            // Patient Live GPS Reverse-Geocoded Address Breakdown
+            if (dashboardState.currentLatitude != null && dashboardState.currentLongitude != null) {
+                ExactPlaceDetailsCard(
+                    placeInfo = dashboardState.currentPlace.copy(
+                        latitude = dashboardState.currentLatitude ?: 0.0,
+                        longitude = dashboardState.currentLongitude ?: 0.0,
+                        formattedAddress = dashboardState.currentAddress,
+                    ),
+                    title = if (isCaregiver) "$patientName's Live Address & Coordinates" else "Your Current Address & Coordinates",
+                    badgeText = if (dashboardState.isPatientOnline) "Online · Live" else "Last Known",
+                )
+            }
+
+            // Selected Safe Zone Center Address Breakdown
             ExactPlaceDetailsCard(
                 placeInfo = editorPlace,
-                title = "Selected Safe Zone Address",
+                title = "Selected Safe Zone Center Address",
+                badgeText = "Geofence Center",
             )
 
-            // Safe Zone Setup & Customization Card
+            // Safe Zone Setup & Boundary Customization Card
             SafeZoneSetupCard(
                 zoneName = editorZoneName,
                 onZoneNameChange = { viewModel.setZoneName(it) },
@@ -495,6 +585,7 @@ fun SafeZoneMonitoringScreen(
                 onRadiusSelected = { viewModel.setRadius(it) },
                 centerLat = editorLat,
                 centerLng = editorLng,
+                isCaregiver = isCaregiver,
                 isConfigured = config?.isConfigured == true,
                 isSaving = isSaving,
                 onUseCurrentGps = { viewModel.useCurrentLocation(context) },
@@ -507,10 +598,11 @@ fun SafeZoneMonitoringScreen(
                 onDelete = { viewModel.deleteSafeZone(context) },
             )
 
-            // All Enable Options Section
+            // Services & Controls Section
             AllEnableOptionsCard(
-                enableGoogleMaps = enableGoogleMaps,
-                onToggleGoogleMaps = { viewModel.toggleGoogleMaps(it) },
+                isCaregiver = isCaregiver,
+                enableMap = enableInteractiveMap,
+                onToggleMap = { viewModel.toggleInteractiveMap(it) },
                 isGpsEnabled = dashboardState.isGpsEnabled,
                 onEnableGps = { viewModel.openGpsSettings(context) },
                 isMonitoringEnabled = config?.isEnabled == true,
@@ -530,6 +622,12 @@ fun SafeZoneMonitoringScreen(
                         backgroundPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                     }
                 },
+                hasNotificationPermission = dashboardState.hasNotificationPermission,
+                onRequestNotificationPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
                 isEmergencyNotificationEnabled = dashboardState.isEmergencyNotificationEnabled,
                 onToggleEmergencyNotification = { viewModel.toggleEmergencyNotifications(it) },
                 isFamilyAlertEnabled = dashboardState.isFamilyAlertEnabled,
@@ -538,21 +636,19 @@ fun SafeZoneMonitoringScreen(
                 onToggleLocationUpdates = { viewModel.toggleLocationUpdates(it) },
             )
 
-            // Entry & Exit History Timeline
+            // Boundary Enter / Exit History Timeline
             SafeZoneHistoryCard(
                 events = events,
                 onOpenMaps = { url ->
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        context.startActivity(intent)
-                    } catch (_: Exception) {}
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
                 },
             )
 
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // Manual Coordinates Dialog
         if (showManualCoordDialog) {
             AlertDialog(
                 onDismissRequest = { showManualCoordDialog = false },
@@ -567,17 +663,12 @@ fun SafeZoneMonitoringScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Enter exact latitude and longitude decimal values:",
+                            text = "Enter exact latitude and longitude decimal coordinates:",
                             fontSize = 12.sp,
                             color = TextSecondary,
                         )
                         Column {
-                            Text(
-                                text = "Latitude (e.g. 13.0827)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSecondary,
-                            )
+                            Text("Latitude", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
                             BasicTextField(
                                 value = manualLatInput,
                                 onValueChange = { manualLatInput = it },
@@ -591,12 +682,7 @@ fun SafeZoneMonitoringScreen(
                             )
                         }
                         Column {
-                            Text(
-                                text = "Longitude (e.g. 80.2707)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextSecondary,
-                            )
+                            Text("Longitude", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
                             BasicTextField(
                                 value = manualLngInput,
                                 onValueChange = { manualLngInput = it },
@@ -616,7 +702,7 @@ fun SafeZoneMonitoringScreen(
                         onClick = {
                             val lat = manualLatInput.trim().toDoubleOrNull()
                             val lng = manualLngInput.trim().toDoubleOrNull()
-                            if (lat != null && lng != null) {
+                            if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
                                 viewModel.setCenterCoordinates(context, lat, lng, triggerCameraMove = true)
                                 showManualCoordDialog = false
                             }
@@ -633,521 +719,287 @@ fun SafeZoneMonitoringScreen(
                 },
             )
         }
-
-        // Google Maps API Key & Cloud Console Guidance Dialog
-        if (showApiHelpDialog) {
-            AlertDialog(
-                onDismissRequest = {
-                    showApiHelpDialog = false
-                    viewModel.clearApiDiagnostic()
-                },
-                title = {
-                    Text(
-                        text = "Google Maps API Configuration",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "To render real roads and satellite tiles, Google Cloud project requires 'Maps SDK for Android' to be enabled.",
-                            fontSize = 12.sp,
-                            color = TextSecondary,
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFF8FAFC),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Project ID: fall-b2b64", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                                Text("Package: com.example.simats", fontSize = 11.sp, color = TextSecondary)
-                                Text("Debug SHA-1: FD:D7:D6:1F:93:4D:7C:A6:44:F4:A9:D3:0E:FE:EE:84:2B:B6:E7:55", fontSize = 10.sp, color = TextSecondary)
-                            }
-                        }
-
-                        // Copy Button
-                        Button(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = ClipData.newPlainText("Google Maps Config", "Package: com.example.simats\nSHA-1: FD:D7:D6:1F:93:4D:7C:A6:44:F4:A9:D3:0E:FE:EE:84:2B:B6:E7:55")
-                                cm.setPrimaryClip(clip)
-                                Toast.makeText(context, "Copied Package Name & SHA-1 to clipboard!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1F5F9)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Copy Package & SHA-1", fontSize = 12.sp, color = TextPrimary)
-                        }
-
-                        // Open Cloud Console
-                        Button(
-                            onClick = {
-                                val url = "https://console.cloud.google.com/apis/library/maps-android-backend.googleapis.com?project=fall-b2b64"
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Enable Maps SDK in Google Cloud", fontSize = 12.sp, color = Color.White)
-                        }
-
-                        // Live probe test
-                        Button(
-                            onClick = {
-                                viewModel.testGoogleMapsApi(context, "AIzaSyAnDOMqYz8YhCtTSy8-6GxeIZu94vv4jyk")
-                            },
-                            enabled = !isTestingApi,
-                            colors = ButtonDefaults.buttonColors(containerColor = PulseTeal),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (isTestingApi) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            Text("Test API Key Live Status", fontSize = 12.sp, color = Color.White)
-                        }
-
-                        if (!apiDiagnosticMsg.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (apiDiagnosticMsg?.contains("active", ignoreCase = true) == true) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = apiDiagnosticMsg ?: "",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (apiDiagnosticMsg?.contains("active", ignoreCase = true) == true) Color(0xFF16A34A) else Color(0xFFDC2626),
-                                    modifier = Modifier.padding(8.dp),
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showApiHelpDialog = false
-                        viewModel.clearApiDiagnostic()
-                    }) {
-                        Text("Close", color = PrimaryBlue, fontWeight = FontWeight.Bold)
-                    }
-                },
-            )
-        }
     }
 }
 
 @Composable
-fun rememberMapViewWithLifecycle(): MapView {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val mapView = remember {
-        MapView(context).apply {
-            id = View.generateViewId()
-            onCreate(Bundle())
-        }
-    }
-
-    DisposableEffect(lifecycle, mapView) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
-                else -> {}
-            }
-        }
-        lifecycle.addObserver(observer)
-
-        // If activity/fragment is already started or resumed, invoke immediately!
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            mapView.onStart()
-        }
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            mapView.onResume()
-        }
-
-        onDispose {
-            lifecycle.removeObserver(observer)
-        }
-    }
-
-    return mapView
-}
-
-@SuppressLint("MissingPermission")
-@Composable
-private fun RealGoogleMapsContainer(
-    isMapsEnabled: Boolean,
-    isPlayServicesAvailable: Boolean,
-    mapType: Int,
-    mapLoadStatus: String,
-    retryCount: Int,
-    userLat: Double?,
-    userLng: Double?,
+private fun RealOpenStreetMapSafeZoneContainer(
+    isMapEnabled: Boolean,
+    patientName: String,
+    patientLat: Double?,
+    patientLng: Double?,
+    isPatientOnline: Boolean,
     centerLat: Double?,
     centerLng: Double?,
     radiusMeters: Float,
     zoneName: String,
     isInside: Boolean,
-    hasLocationPermission: Boolean,
     cameraMoveEvents: kotlinx.coroutines.flow.SharedFlow<MapMoveEvent>,
-    onMapLoaded: () -> Unit,
-    onMapLoadError: (String) -> Unit,
-    onRetryMap: () -> Unit,
-    onMapTypeChanged: (Int) -> Unit,
-    onMapClick: (LatLng) -> Unit,
-    onMarkerDragEnd: (LatLng) -> Unit,
-    onRecenterCurrentLocation: () -> Unit,
-    onOpenCloudConsole: () -> Unit,
-    onOpenApiHelp: () -> Unit,
+    onMapTap: (Double, Double) -> Unit,
+    onZoneCenterDragged: (Double, Double) -> Unit,
+    onRecenter: () -> Unit,
 ) {
     val context = LocalContext.current
-    val mapView = rememberMapViewWithLifecycle()
-    var googleMapRef by remember { mutableStateOf<GoogleMap?>(null) }
-    var centerMarkerRef by remember { mutableStateOf<Marker?>(null) }
-    var circleOverlayRef by remember { mutableStateOf<Circle?>(null) }
-    var isMapLoaded by remember { mutableStateOf(false) }
-    var mapLoadTimeoutTriggered by remember { mutableStateOf(false) }
+    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var patientMarkerRef by remember { mutableStateOf<Marker?>(null) }
+    var zoneCenterMarkerRef by remember { mutableStateOf<Marker?>(null) }
+    var zoneCircleRef by remember { mutableStateOf<Polygon?>(null) }
+    var hasCenteredOnce by remember { mutableStateOf(false) }
 
-    // Map Load Timeout Watchdog (8 seconds timeout to detect rejected tiles)
-    LaunchedEffect(googleMapRef, retryCount) {
-        isMapLoaded = false
-        mapLoadTimeoutTriggered = false
-        delay(8_000L)
-        if (!isMapLoaded) {
-            mapLoadTimeoutTriggered = true
-            onMapLoadError("Tiles rejected: Google Cloud Maps SDK for Android is not activated.")
+    LaunchedEffect(Unit) {
+        val cfg = Configuration.getInstance()
+        cfg.userAgentValue = context.packageName
+        val cacheBase = File(context.cacheDir, "osmdroid")
+        cacheBase.mkdirs()
+        cfg.osmdroidBasePath = cacheBase
+        cfg.osmdroidTileCache = File(cacheBase, "tiles").apply { mkdirs() }
+    }
+
+    DisposableEffect(mapViewRef) {
+        val mv = mapViewRef
+        mv?.onResume()
+        onDispose {
+            mv?.onPause()
         }
     }
 
-    // Camera Navigation Event Listener
-    LaunchedEffect(googleMapRef) {
-        val map = googleMapRef ?: return@LaunchedEffect
+    LaunchedEffect(mapViewRef) {
+        val mv = mapViewRef ?: return@LaunchedEffect
         cameraMoveEvents.collectLatest { event ->
-            map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(event.latitude, event.longitude), event.zoom))
+            mv.controller.setZoom(event.zoom.toDouble())
+            mv.controller.animateTo(GeoPoint(event.latitude, event.longitude))
         }
     }
 
-    // Map Type Listener
-    LaunchedEffect(mapType, googleMapRef) {
-        googleMapRef?.mapType = mapType
-    }
+    // Update Moving Patient Marker + Safe Zone Geofence Circle dynamically
+    LaunchedEffect(patientLat, patientLng, centerLat, centerLng, radiusMeters, isInside, isPatientOnline, mapViewRef) {
+        val mv = mapViewRef ?: return@LaunchedEffect
 
-    // Circle & Marker Updater
-    LaunchedEffect(centerLat, centerLng, radiusMeters, isInside, googleMapRef) {
-        val map = googleMapRef ?: return@LaunchedEffect
+        // 1. Safe Zone Circle & Draggable Center Marker
         if (centerLat != null && centerLng != null) {
-            val centerLatLng = LatLng(centerLat, centerLng)
+            val zPoint = GeoPoint(centerLat, centerLng)
+            val circle = zoneCircleRef ?: Polygon(mv).also { p ->
+                mv.overlays.add(0, p)
+                zoneCircleRef = p
+            }
+            circle.points = Polygon.pointsAsCircle(zPoint, radiusMeters.toDouble())
+            circle.fillPaint.color = if (isInside) AndroidColor.argb(48, 16, 185, 129) else AndroidColor.argb(48, 239, 68, 68)
+            circle.outlinePaint.color = if (isInside) AndroidColor.rgb(16, 185, 129) else AndroidColor.rgb(220, 38, 38)
+            circle.outlinePaint.strokeWidth = 4f
 
-            val centerMarker = centerMarkerRef ?: map.addMarker(
-                MarkerOptions()
-                    .position(centerLatLng)
-                    .title(zoneName.ifBlank { "Safe Zone Center" })
-                    .snippet(String.format(Locale.US, "Radius: %.0f m (Drag to move)", radiusMeters))
-                    .draggable(true)
-                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)),
-            ).also { centerMarkerRef = it }
-
-            centerMarker?.position = centerLatLng
-            centerMarker?.snippet = String.format(Locale.US, "Radius: %.0f m (Drag to move)", radiusMeters)
-
-            val circle = circleOverlayRef ?: map.addCircle(
-                CircleOptions()
-                    .center(centerLatLng)
-                    .radius(radiusMeters.toDouble())
-                    .fillColor(if (isInside) 0x3310B981 else 0x33EF4444)
-                    .strokeColor(if (isInside) 0xFF10B981.toInt() else 0xFFEF4444.toInt())
-                    .strokeWidth(6f),
-            ).also { circleOverlayRef = it }
-
-            circle?.center = centerLatLng
-            circle?.radius = radiusMeters.toDouble()
-            circle?.fillColor = if (isInside) 0x3310B981 else 0x33EF4444
-            circle?.strokeColor = if (isInside) 0xFF10B981.toInt() else 0xFFEF4444.toInt()
+            val zMarker = zoneCenterMarkerRef ?: Marker(mv).also { m ->
+                m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                m.isDraggable = true
+                m.setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
+                    override fun onMarkerDrag(marker: Marker) {}
+                    override fun onMarkerDragStart(marker: Marker) {}
+                    override fun onMarkerDragEnd(marker: Marker) {
+                        onZoneCenterDragged(marker.position.latitude, marker.position.longitude)
+                    }
+                })
+                mv.overlays.add(m)
+                zoneCenterMarkerRef = m
+            }
+            zMarker.position = zPoint
+            zMarker.title = zoneName.ifBlank { "Safe Zone Center" }
+            zMarker.snippet = "Radius: ${radiusMeters.toInt()}m (Drag to move)"
         }
+
+        // 2. Moving Patient GPS Marker
+        if (patientLat != null && patientLng != null) {
+            val pPoint = GeoPoint(patientLat, patientLng)
+            val pMarker = patientMarkerRef ?: Marker(mv).also { m ->
+                m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                mv.overlays.add(m)
+                patientMarkerRef = m
+            }
+            pMarker.position = pPoint
+            pMarker.title = "$patientName (${if (isPatientOnline) "Live" else "Last Known"})"
+            pMarker.snippet = String.format(Locale.US, "Lat: %.5f, Lng: %.5f", patientLat, patientLng)
+            pMarker.showInfoWindow()
+
+            if (!hasCenteredOnce) {
+                mv.controller.setZoom(16.5)
+                mv.controller.setCenter(pPoint)
+                hasCenteredOnce = true
+            } else {
+                mv.controller.animateTo(pPoint)
+            }
+        } else if (!hasCenteredOnce && centerLat != null && centerLng != null) {
+            mv.controller.setZoom(16.0)
+            mv.controller.setCenter(GeoPoint(centerLat, centerLng))
+            hasCenteredOnce = true
+        }
+
+        mv.invalidate()
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        // Map Type Controls Bar (Requirement 6: Normal, Satellite, Hybrid, Terrain)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val types = listOf(
-                "Normal" to GoogleMap.MAP_TYPE_NORMAL,
-                "Satellite" to GoogleMap.MAP_TYPE_SATELLITE,
-                "Hybrid" to GoogleMap.MAP_TYPE_HYBRID,
-                "Terrain" to GoogleMap.MAP_TYPE_TERRAIN,
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(315.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFFE8F1F5)),
+    ) {
+        if (!isMapEnabled) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Interactive map rendering paused.\nEnable Interactive Map below to view live map.",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            val initLat = patientLat ?: centerLat ?: 13.0827
+            val initLng = patientLng ?: centerLng ?: 80.2707
+
+            AndroidView(
+                factory = { ctx ->
+                    MapView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setTileSource(TileSourceFactory.MAPNIK)
+                        setMultiTouchControls(true)
+                        zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                        minZoomLevel = 4.0
+                        maxZoomLevel = 20.0
+                        setOnTouchListener { v, event ->
+                            when (event.actionMasked) {
+                                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                            }
+                            false
+                        }
+
+                        val tapOverlay = MapEventsOverlay(object : MapEventsReceiver {
+                            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                                onMapTap(p.latitude, p.longitude)
+                                return true
+                            }
+
+                            override fun longPressHelper(p: GeoPoint): Boolean {
+                                onMapTap(p.latitude, p.longitude)
+                                return true
+                            }
+                        })
+                        overlays.add(tapOverlay)
+
+                        controller.setZoom(if (patientLat != null || centerLat != null) 16.5 else 5.0)
+                        controller.setCenter(GeoPoint(initLat, initLng))
+                        mapViewRef = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
             )
-            types.forEach { (name, type) ->
-                val isSelected = (mapType == type)
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isSelected) PrimaryBlue else Color(0xFFF1F5F9),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) PrimaryBlue else Color(0xFFCBD5E1)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onMapTypeChanged(type) },
+
+            // Top-Left Hint Badge
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White.copy(alpha = 0.94f),
+                shadowElevation = 2.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    LocationPinIcon(modifier = Modifier.size(13.dp), color = PrimaryBlue)
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = name,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else TextPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 5.dp),
+                        text = if (patientLat == null && centerLat == null) {
+                            "Waiting for GPS or tap map to set Safe Zone"
+                        } else {
+                            "Tap map to place Safe Zone · Drag marker to adjust"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
                     )
                 }
             }
-        }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(310.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFFE2E8F0)),
-        ) {
-            if (!isMapsEnabled) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFFF1F5F9)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Google Maps rendering is paused.\nToggle 'Enable Google Maps' below to resume.",
-                        fontSize = 12.sp,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else if (!isPlayServicesAvailable) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFFFFFBEB))
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Google Play Services is required for Google Maps.\nPlease update Google Play Services.",
-                        fontSize = 12.sp,
-                        color = Color(0xFF92400E),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                AndroidView(
-                    factory = {
-                        mapView.apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            getMapAsync { map ->
-                                googleMapRef = map
-                                map.mapType = mapType
-                                map.isBuildingsEnabled = true
-                                map.isIndoorEnabled = true
-                                map.uiSettings.isZoomControlsEnabled = false
-                                map.uiSettings.isCompassEnabled = true
-                                map.uiSettings.isMyLocationButtonEnabled = false
-                                map.uiSettings.isScrollGesturesEnabled = true
-                                map.uiSettings.isZoomGesturesEnabled = true
-                                map.uiSettings.isTiltGesturesEnabled = true
-                                map.uiSettings.isRotateGesturesEnabled = true
-
-                                if (hasLocationPermission) {
-                                    try {
-                                        map.isMyLocationEnabled = true
-                                    } catch (_: SecurityException) {}
-                                }
-
-                                map.setOnMapLoadedCallback {
-                                    isMapLoaded = true
-                                    mapLoadTimeoutTriggered = false
-                                    onMapLoaded()
-                                }
-
-                                map.setOnMapClickListener { clickedLatLng ->
-                                    onMapClick(clickedLatLng)
-                                }
-
-                                map.setOnMarkerDragListener(object : GoogleMap.OnMarkerDragListener {
-                                    override fun onMarkerDragStart(marker: Marker) {}
-                                    override fun onMarkerDrag(marker: Marker) {
-                                        circleOverlayRef?.center = marker.position
-                                    }
-                                    override fun onMarkerDragEnd(marker: Marker) {
-                                        onMarkerDragEnd(marker.position)
-                                    }
-                                })
-
-                                val targetLat = centerLat ?: userLat ?: 13.0827
-                                val targetLng = centerLng ?: userLng ?: 80.2707
-                                map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(targetLat, targetLng), 16.0f))
-                            }
-
-                            setOnTouchListener { v, event ->
-                                when (event.actionMasked) {
-                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
-                                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                                        v.parent?.requestDisallowInterceptTouchEvent(false)
-                                }
-                                false
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                // Top Badge: Status & Instructions
+            // Bottom-Right Interactive Map Controls (+ Zoom In, - Zoom Out, ◎ Center on Patient)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Surface(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.94f),
-                    shadowElevation = 2.dp,
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable { mapViewRef?.controller?.zoomIn() },
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 3.dp,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LocationPinIcon(modifier = Modifier.size(13.dp), color = PrimaryBlue)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Tap map or drag marker to set center",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                        )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                     }
                 }
-
-                // Top-Right Floating Controls (Zoom In, Zoom Out, Current Location)
-                Column(
+                Surface(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable { mapViewRef?.controller?.zoomOut() },
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 3.dp,
                 ) {
-                    // Zoom In
-                    Surface(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .clickable { googleMapRef?.animateCamera(CameraUpdateFactory.zoomIn()) },
-                        shape = CircleShape,
-                        color = Color.White,
-                        shadowElevation = 3.dp,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                        }
-                    }
-
-                    // Zoom Out
-                    Surface(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .clickable { googleMapRef?.animateCamera(CameraUpdateFactory.zoomOut()) },
-                        shape = CircleShape,
-                        color = Color.White,
-                        shadowElevation = 3.dp,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                        }
-                    }
-
-                    // Re-center on Current GPS Location
-                    Surface(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .clickable { onRecenterCurrentLocation() },
-                        shape = CircleShape,
-                        color = Color.White,
-                        shadowElevation = 4.dp,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            NavigationArrowIcon(modifier = Modifier.size(18.dp), color = PrimaryBlue)
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("−", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                     }
                 }
-
-                // If Tiles Rejected (Blank Beige Screen / Google Cloud API disabled watchdog)
-                if (mapLoadTimeoutTriggered && !isMapLoaded) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(16.dp)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.White.copy(alpha = 0.96f),
-                        shadowElevation = 6.dp,
-                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFFCA5A5)),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "⚠️ Google Maps Tiles Not Loading",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFDC2626),
-                            )
-                            Text(
-                                text = "The map canvas initialized, but tile requests were rejected because 'Maps SDK for Android' is not activated on Google Cloud project (fall-b2b64).",
-                                fontSize = 11.sp,
-                                color = TextSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    onClick = onOpenCloudConsole,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Activate in Cloud", fontSize = 11.sp, color = Color.White)
-                                }
-                                Button(
-                                    onClick = onOpenApiHelp,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF1F5F9)),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("View Key & SHA-1", fontSize = 11.sp, color = TextPrimary)
-                                }
-                            }
-                            TextButton(onClick = onRetryMap) {
-                                Text("Retry Map", fontSize = 12.sp, color = PulseTeal, fontWeight = FontWeight.Bold)
-                            }
-                        }
+                Surface(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable { onRecenter() },
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 4.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        NavigationArrowIcon(modifier = Modifier.size(17.dp), color = PrimaryBlue)
                     }
                 }
+            }
+
+            // Bottom-Left Live Patient Indicator Pill
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(12.dp),
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.94f),
+                shadowElevation = 2.dp,
+            ) {
+                Text(
+                    text = when {
+                        patientLat != null && isPatientOnline -> "● Patient Online"
+                        patientLat != null -> "● Last Known Position"
+                        else -> "● Waiting for Patient GPS"
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        patientLat != null && isPatientOnline -> PulseTeal
+                        patientLat != null -> Color(0xFFB45309)
+                        else -> Color(0xFFDC2626)
+                    },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
             }
         }
     }
@@ -1191,7 +1043,7 @@ private fun LocationSearchBar(
                     decorationBox = { innerTextField ->
                         if (query.isEmpty()) {
                             Text(
-                                text = "Search place, street, area, city or PIN...",
+                                text = "Search address, area, city or PIN code...",
                                 fontSize = 13.sp,
                                 color = Color(0xFF94A3B8),
                             )
@@ -1219,7 +1071,6 @@ private fun LocationSearchBar(
             }
         }
 
-        // Suggestions Dropdown
         AnimatedVisibility(visible = results.isNotEmpty()) {
             Surface(
                 modifier = Modifier
@@ -1265,16 +1116,17 @@ private fun LocationSearchBar(
 
 @Composable
 private fun SafeZoneStatusDashboardCard(
-    dashboardState: com.example.simats.data.safezone.SafeZoneDashboardState,
-    config: com.example.simats.data.safezone.SafeZoneConfig?,
+    dashboardState: SafeZoneDashboardState,
+    config: SafeZoneConfig?,
     status: SafeZoneStatus,
-    mapLoadStatus: String,
+    isCaregiver: Boolean,
+    patientName: String,
     onToggleMonitoring: (Boolean) -> Unit,
-    onOpenApiHelp: () -> Unit,
 ) {
     val isEnabled = config?.isEnabled == true
     val isOutside = status == SafeZoneStatus.OUTSIDE_SAFE_ZONE
     val isSafe = status == SafeZoneStatus.SAFE
+    val hasPatientGps = dashboardState.currentLatitude != null && dashboardState.currentLongitude != null
 
     val cardBg = when {
         isOutside -> Color(0xFFFEF2F2)
@@ -1297,15 +1149,13 @@ private fun SafeZoneStatusDashboardCard(
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header Row: Status badge & Toggle switch
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Status Pill
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -1339,7 +1189,6 @@ private fun SafeZoneStatusDashboardCard(
                     )
                 }
 
-                // Monitoring ON/OFF toggle switch
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (isEnabled) "Active" else "Off",
@@ -1361,180 +1210,145 @@ private fun SafeZoneStatusDashboardCard(
                 }
             }
 
-            // Headline description
             Column {
+                val subject = if (isCaregiver) patientName else "You"
                 Text(
                     text = when (status) {
-                        SafeZoneStatus.SAFE -> "Protected inside ${config?.name ?: "Safe Zone"}"
-                        SafeZoneStatus.OUTSIDE_SAFE_ZONE -> "⚠️ Warning! You have moved outside your Safe Zone"
-                        SafeZoneStatus.DISABLED -> "Safe Zone monitoring is currently paused"
-                        SafeZoneStatus.UNCONFIGURED -> "Set up your Safe Zone to enable boundary alerts"
+                        SafeZoneStatus.SAFE -> "$subject inside ${config?.name ?: "Safe Zone"}"
+                        SafeZoneStatus.OUTSIDE_SAFE_ZONE -> "Warning: $subject moved outside Safe Zone"
+                        SafeZoneStatus.DISABLED -> "Safe Zone boundary alerts are paused"
+                        SafeZoneStatus.UNCONFIGURED -> "Set a Safe Zone center & radius below"
                     },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isOutside) Color(0xFFDC2626) else TextPrimary,
                 )
 
-                if (dashboardState.currentAddress.isNotBlank()) {
-                    Text(
-                        text = "Current: ${dashboardState.currentAddress}",
-                        fontSize = 12.sp,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
+                Text(
+                    text = if (hasPatientGps) {
+                        dashboardState.currentAddress
+                    } else if (isCaregiver && !dashboardState.isPatientSharingEnabled) {
+                        "Patient has paused GPS sharing on their phone."
+                    } else {
+                        "Waiting for live GPS coordinates from patient's device..."
+                    },
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
 
-            // System Status Badges Row (Requirement 9)
+            // Status Badges Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // GPS Status Chip
                 Surface(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp),
-                    color = if (dashboardState.isGpsEnabled) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
-                ) {
-                    Text(
-                        text = if (dashboardState.isGpsEnabled) "GPS: ENABLED" else "GPS: DISABLED",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (dashboardState.isGpsEnabled) Color(0xFF16A34A) else Color(0xFFDC2626),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                }
-
-                // Map Status Chip (Requirement 7: MAP: LOADING / MAP: CONNECTED / MAP: ERROR)
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onOpenApiHelp() },
-                    shape = RoundedCornerShape(8.dp),
                     color = when {
-                        mapLoadStatus.contains("CONNECTED") -> Color(0xFFDCFCE7)
-                        mapLoadStatus.contains("LOADING") -> Color(0xFFE0F2FE)
+                        hasPatientGps && dashboardState.isPatientOnline -> Color(0xFFDCFCE7)
+                        hasPatientGps -> Color(0xFFFEF3C7)
                         else -> Color(0xFFFEE2E2)
                     },
                 ) {
                     Text(
-                        text = mapLoadStatus,
+                        text = when {
+                            hasPatientGps && dashboardState.isPatientOnline -> "PATIENT: ONLINE"
+                            hasPatientGps -> "LAST KNOWN"
+                            else -> "GPS: WAITING"
+                        },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            mapLoadStatus.contains("CONNECTED") -> Color(0xFF16A34A)
-                            mapLoadStatus.contains("LOADING") -> PrimaryBlue
+                            hasPatientGps && dashboardState.isPatientOnline -> Color(0xFF16A34A)
+                            hasPatientGps -> Color(0xFFB45309)
                             else -> Color(0xFFDC2626)
                         },
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        modifier = Modifier.padding(vertical = 5.dp),
                     )
                 }
 
-                // Boundary Status Chip
                 Surface(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp),
-                    color = if (isOutside) Color(0xFFFEE2E2) else Color(0xFFDCFCE7),
+                    color = if (isOutside) Color(0xFFFEE2E2) else Color(0xFFE0F2FE),
                 ) {
                     Text(
-                        text = if (isOutside) "OUTSIDE" else "SAFE",
+                        text = if (isOutside) "BOUNDARY EXIT" else if (isSafe) "WITHIN RADIUS" else "NO GEOFENCE",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isOutside) Color(0xFFDC2626) else Color(0xFF16A34A),
+                        color = if (isOutside) Color(0xFFDC2626) else PrimaryBlue,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        modifier = Modifier.padding(vertical = 5.dp),
                     )
                 }
             }
 
-            // Distance Metrics Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Distance from Center
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White,
+            if (config?.isConfigured == true && hasPatientGps) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = "Distance from Center",
-                            fontSize = 10.sp,
-                            color = TextSecondary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = if (config?.isConfigured == true) {
-                                "${dashboardState.distanceFromCenterMeters.toInt()} m"
-                            } else {
-                                "--"
-                            },
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                        )
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("Distance from Center", fontSize = 10.sp, color = TextSecondary)
+                            Text(
+                                text = "${dashboardState.distanceFromCenterMeters.toInt()} m",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                            )
+                        }
                     }
-                }
-
-                // Boundary Clearance
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White,
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = if (isOutside) "Outside Boundary" else "Inside Boundary",
-                            fontSize = 10.sp,
-                            color = if (isOutside) Color(0xFFDC2626) else TextSecondary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = if (config?.isConfigured == true) {
-                                "${dashboardState.distanceFromBoundaryMeters.toInt()} m"
-                            } else {
-                                "--"
-                            },
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isOutside) Color(0xFFDC2626) else PulseTeal,
-                        )
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = if (isOutside) "Outside Boundary" else "Remaining Inside",
+                                fontSize = 10.sp,
+                                color = if (isOutside) Color(0xFFDC2626) else TextSecondary,
+                            )
+                            Text(
+                                text = "${dashboardState.distanceFromBoundaryMeters.toInt()} m",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isOutside) Color(0xFFDC2626) else PulseTeal,
+                            )
+                        }
                     }
                 }
             }
 
-            // Footer: Real GPS coordinates & timestamp
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val coordsText = if (dashboardState.currentLatitude != null && dashboardState.currentLongitude != null) {
-                    String.format(Locale.US, "GPS: %.5f, %.5f", dashboardState.currentLatitude, dashboardState.currentLongitude)
+                    String.format(Locale.US, "Lat: %.5f, Lng: %.5f", dashboardState.currentLatitude, dashboardState.currentLongitude)
                 } else {
-                    "Acquiring GPS fix..."
+                    "Coordinates unavailable"
                 }
 
-                val timeFormatted = if (dashboardState.lastUpdateEpochMillis > 0) {
+                val timeFormatted = if (dashboardState.lastSyncedAtText.isNotBlank()) {
+                    dashboardState.lastSyncedAtText
+                } else if (dashboardState.lastUpdateEpochMillis > 0L) {
                     SimpleDateFormat("h:mm:ss a", Locale.ENGLISH).format(Date(dashboardState.lastUpdateEpochMillis))
                 } else {
-                    "Just now"
+                    "Not synced yet"
                 }
 
-                Text(
-                    text = coordsText,
-                    fontSize = 11.sp,
-                    color = TextSecondary,
-                )
-                Text(
-                    text = "Updated $timeFormatted",
-                    fontSize = 11.sp,
-                    color = TextSecondary,
-                )
+                Text(text = coordsText, fontSize = 11.sp, color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                Text(text = "Updated $timeFormatted", fontSize = 11.sp, color = TextSecondary)
             }
         }
     }
@@ -1544,11 +1358,13 @@ private fun SafeZoneStatusDashboardCard(
 private fun ExactPlaceDetailsCard(
     placeInfo: DetailedPlaceInfo,
     title: String,
+    badgeText: String,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
         shadowElevation = 2.dp,
     ) {
         Column(
@@ -1565,13 +1381,14 @@ private fun ExactPlaceDetailsCard(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
+                    modifier = Modifier.weight(1f),
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
                     color = Color(0xFFF1F5F9),
                 ) {
                     Text(
-                        text = "Reverse Geocoded",
+                        text = badgeText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = PrimaryBlue,
@@ -1587,18 +1404,12 @@ private fun ExactPlaceDetailsCard(
                 fontWeight = FontWeight.Medium,
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Detailed Breakdown Grid (Requirement 3)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PlaceDetailRow(label = "Place Name", value = placeInfo.placeName)
-                PlaceDetailRow(label = "Building No", value = placeInfo.buildingNumber)
                 PlaceDetailRow(label = "Street", value = placeInfo.street)
                 PlaceDetailRow(label = "Area / Locality", value = placeInfo.area)
                 PlaceDetailRow(label = "City", value = placeInfo.city)
                 PlaceDetailRow(label = "District", value = placeInfo.district)
                 PlaceDetailRow(label = "State", value = placeInfo.state)
-                PlaceDetailRow(label = "Country", value = placeInfo.country)
                 PlaceDetailRow(label = "PIN Code", value = placeInfo.pinCode)
                 PlaceDetailRow(
                     label = "Latitude",
@@ -1620,12 +1431,7 @@ private fun PlaceDetailRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = TextSecondary,
-            fontWeight = FontWeight.Medium,
-        )
+        Text(text = label, fontSize = 11.sp, color = TextSecondary, fontWeight = FontWeight.Medium)
         Text(
             text = value,
             fontSize = 11.sp,
@@ -1644,6 +1450,7 @@ private fun SafeZoneSetupCard(
     onRadiusSelected: (Float) -> Unit,
     centerLat: Double?,
     centerLng: Double?,
+    isCaregiver: Boolean,
     isConfigured: Boolean,
     isSaving: Boolean,
     onUseCurrentGps: () -> Unit,
@@ -1655,6 +1462,7 @@ private fun SafeZoneSetupCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
         shadowElevation = 2.dp,
     ) {
         Column(
@@ -1668,22 +1476,12 @@ private fun SafeZoneSetupCard(
                 color = TextPrimary,
             )
 
-            // Safe Zone Name
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Safe Zone Name",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextSecondary,
-                )
+                Text("Safe Zone Name", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
                 BasicTextField(
                     value = zoneName,
                     onValueChange = onZoneNameChange,
-                    textStyle = TextStyle(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = TextPrimary,
-                    ),
+                    textStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = TextPrimary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFFF8FAFC), RoundedCornerShape(12.dp))
@@ -1692,7 +1490,6 @@ private fun SafeZoneSetupCard(
                 )
             }
 
-            // Radius Selection (Requirement 6: 100m, 250m, 500m, 1000m)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Safe Zone Radius (Selected: ${radiusMeters.toInt()}m)",
@@ -1733,7 +1530,6 @@ private fun SafeZoneSetupCard(
                 }
             }
 
-            // Center Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1746,7 +1542,7 @@ private fun SafeZoneSetupCard(
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 ) {
                     Text(
-                        text = "Current GPS Position",
+                        text = if (isCaregiver) "Use Patient GPS" else "Current GPS Position",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue,
@@ -1769,7 +1565,6 @@ private fun SafeZoneSetupCard(
                 }
             }
 
-            // Save / Activate Button (Requirement 8)
             Button(
                 onClick = onSave,
                 enabled = !isSaving && centerLat != null && centerLng != null,
@@ -1813,8 +1608,9 @@ private fun SafeZoneSetupCard(
 
 @Composable
 private fun AllEnableOptionsCard(
-    enableGoogleMaps: Boolean,
-    onToggleGoogleMaps: (Boolean) -> Unit,
+    isCaregiver: Boolean,
+    enableMap: Boolean,
+    onToggleMap: (Boolean) -> Unit,
     isGpsEnabled: Boolean,
     onEnableGps: () -> Unit,
     isMonitoringEnabled: Boolean,
@@ -1823,6 +1619,8 @@ private fun AllEnableOptionsCard(
     onRequestLocationPermission: () -> Unit,
     isBackgroundLocationGranted: Boolean,
     onRequestBackgroundPermission: () -> Unit,
+    hasNotificationPermission: Boolean,
+    onRequestNotificationPermission: () -> Unit,
     isEmergencyNotificationEnabled: Boolean,
     onToggleEmergencyNotification: (Boolean) -> Unit,
     isFamilyAlertEnabled: Boolean,
@@ -1834,6 +1632,7 @@ private fun AllEnableOptionsCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
         shadowElevation = 2.dp,
     ) {
         Column(
@@ -1847,71 +1646,73 @@ private fun AllEnableOptionsCard(
                 color = TextPrimary,
             )
 
-            // 1. Enable Google Maps
             EnableOptionSwitch(
-                title = "Enable Google Maps",
-                subtitle = "Google Maps SDK live rendering",
-                isChecked = enableGoogleMaps,
-                onCheckedChange = onToggleGoogleMaps,
+                title = "Interactive OpenStreetMap",
+                subtitle = "Live map with streets, Safe Zone circle & patient pin",
+                isChecked = enableMap,
+                onCheckedChange = onToggleMap,
             )
 
-            // 2. Enable GPS / Location Services
-            EnableOptionActionRow(
-                title = "Enable GPS / Location Services",
-                subtitle = if (isGpsEnabled) "Hardware GPS is active" else "Device GPS is currently off",
-                actionLabel = if (isGpsEnabled) "✓ Active" else "Turn On",
-                isPositive = isGpsEnabled,
-                onClick = onEnableGps,
-            )
-
-            // 3. Enable Safe Zone Monitoring
             EnableOptionSwitch(
-                title = "Enable Safe Zone Monitoring",
-                subtitle = "Continuous boundary geofencing",
+                title = "Safe Zone Monitoring",
+                subtitle = "Boundary enter & exit alerts",
                 isChecked = isMonitoringEnabled,
                 onCheckedChange = onToggleMonitoring,
             )
 
-            // 4. Enable Location Permission
-            EnableOptionActionRow(
-                title = "Enable Location Permission",
-                subtitle = if (hasLocationPermission) "FINE and COARSE granted" else "Permission required for GPS",
-                actionLabel = if (hasLocationPermission) "✓ Granted" else "Grant",
-                isPositive = hasLocationPermission,
-                onClick = onRequestLocationPermission,
-            )
+            if (!isCaregiver) {
+                EnableOptionActionRow(
+                    title = "Device GPS Services",
+                    subtitle = if (isGpsEnabled) "Hardware GPS is active" else "GPS is currently off",
+                    actionLabel = if (isGpsEnabled) "Active" else "Turn On",
+                    isPositive = isGpsEnabled,
+                    onClick = onEnableGps,
+                )
 
-            // 5. Enable Background Location Monitoring
-            EnableOptionActionRow(
-                title = "Background Location Permission",
-                subtitle = if (isBackgroundLocationGranted) "Background tracking enabled" else "Allow in Android Settings",
-                actionLabel = if (isBackgroundLocationGranted) "✓ Granted" else "Request",
-                isPositive = isBackgroundLocationGranted,
-                onClick = onRequestBackgroundPermission,
-            )
+                EnableOptionActionRow(
+                    title = "Location Permission",
+                    subtitle = if (hasLocationPermission) "FINE / COARSE granted" else "Permission required for GPS",
+                    actionLabel = if (hasLocationPermission) "Granted" else "Allow",
+                    isPositive = hasLocationPermission,
+                    onClick = onRequestLocationPermission,
+                )
 
-            // 6. Enable Emergency Notifications
+                EnableOptionActionRow(
+                    title = "Background Location Permission",
+                    subtitle = if (isBackgroundLocationGranted) "Background GPS active" else "Allow all the time in Android",
+                    actionLabel = if (isBackgroundLocationGranted) "Granted" else "Allow",
+                    isPositive = isBackgroundLocationGranted,
+                    onClick = onRequestBackgroundPermission,
+                )
+
+                EnableOptionActionRow(
+                    title = "Notification Permission",
+                    subtitle = if (hasNotificationPermission) "Notifications allowed" else "Needed for background tracking",
+                    actionLabel = if (hasNotificationPermission) "Allowed" else "Allow",
+                    isPositive = hasNotificationPermission,
+                    onClick = onRequestNotificationPermission,
+                )
+
+                EnableOptionSwitch(
+                    title = "Real-Time Fused GPS Updates",
+                    subtitle = "Continuous 5–10s location sync",
+                    isChecked = isLocationUpdatesEnabled,
+                    onCheckedChange = onToggleLocationUpdates,
+                )
+            }
+
             EnableOptionSwitch(
-                title = "Enable Emergency Notifications",
-                subtitle = "Warning alerts when exiting zone",
+                title = "Boundary Exit Notifications",
+                subtitle = "Alert when patient leaves Safe Zone",
                 isChecked = isEmergencyNotificationEnabled,
                 onCheckedChange = onToggleEmergencyNotification,
             )
 
-            // 7. Enable Family Contact Alerts
             EnableOptionSwitch(
-                title = "Enable Family Contact Alerts",
-                subtitle = "Dispatch GPS location to emergency contacts",
+                title = "Emergency Contact Location Alerts",
+                subtitle = "Share GPS with permitted emergency contacts",
                 isChecked = isFamilyAlertEnabled,
                 onCheckedChange = onToggleFamilyAlert,
-            )
-
-            // 8. Enable Location Updates
-            EnableOptionSwitch(
-                title = "Enable Location Updates",
-                subtitle = "Continuous FusedLocation tracking",
-                isChecked = isLocationUpdatesEnabled,
-                onCheckedChange = onToggleLocationUpdates,
             )
         }
     }
@@ -1988,6 +1789,7 @@ private fun SafeZoneHistoryCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
         shadowElevation = 2.dp,
     ) {
         Column(
@@ -2019,7 +1821,7 @@ private fun SafeZoneHistoryCard(
                     color = Color(0xFFF8FAFC),
                 ) {
                     Text(
-                        text = "No boundary transitions recorded yet.\nAlerts will appear here when you enter or leave your safe zone.",
+                        text = "No boundary transitions recorded yet.\nEnter and exit events appear here when Safe Zone alerts trigger.",
                         fontSize = 12.sp,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,

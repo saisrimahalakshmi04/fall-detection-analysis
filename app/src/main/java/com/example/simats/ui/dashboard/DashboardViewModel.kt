@@ -6,7 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.simats.data.repository.ContactsRepository
 import com.example.simats.data.repository.DashboardRepository
 import com.example.simats.data.repository.LocationHelper
+import com.example.simats.data.repository.MedicalQrRepository
 import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.QrShareSaveHelper
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.ui.auth.LoggedInUser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +21,8 @@ import kotlinx.coroutines.launch
 class DashboardViewModel(
     private val dashboardRepository: DashboardRepository = DashboardRepository(),
     private val contactsRepository: ContactsRepository = ContactsRepository(),
+    private val medicalQrRepository: MedicalQrRepository = MedicalQrRepository(),
+    private val sessionManager: SessionManager? = SessionManager.getInstance(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -28,6 +33,7 @@ class DashboardViewModel(
                 "${it.countryCode}${it.phoneNumber}"
             },
             sosCooldownSeconds = ContactsRepository.getRemainingCooldownSeconds(),
+            medicalQrStatus = MedicalQrRepository.patientQrStatusFlow.value,
         ),
     )
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
@@ -36,6 +42,11 @@ class DashboardViewModel(
         viewModelScope.launch {
             DashboardRepository.healthSummaryFlow.collect { summary ->
                 _uiState.update { it.copy(healthSummary = summary) }
+            }
+        }
+        viewModelScope.launch {
+            MedicalQrRepository.patientQrStatusFlow.collect { qrStatus ->
+                _uiState.update { it.copy(medicalQrStatus = qrStatus) }
             }
         }
         viewModelScope.launch {
@@ -52,12 +63,28 @@ class DashboardViewModel(
         refreshData()
     }
 
+    private fun resolvePatientEmail(): String {
+        return sessionManager?.getSession()?.userEmail
+            ?.ifBlank { ProfileRepository.getCurrentProfile().email }
+            ?.trim()
+            ?: ProfileRepository.getCurrentProfile().email.trim()
+    }
+
     fun refreshData() {
-        val email = ProfileRepository.getCurrentProfile().email
+        val email = resolvePatientEmail()
+        val isCaregiver = sessionManager?.getSession()?.isCaregiver == true
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val vitalsOk = dashboardRepository.loadSavedVitals(email)
             contactsRepository.loadContacts(email)
+            if (!isCaregiver && email.isNotBlank()) {
+                val qrRes = medicalQrRepository.fetchPatientQrStatus(email, autoCreate = false)
+                _uiState.update { state ->
+                    state.copy(
+                        medicalQrStatus = qrRes.getOrNull() ?: state.medicalQrStatus,
+                    )
+                }
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -66,6 +93,75 @@ class DashboardViewModel(
             }
         }
         syncCooldownTicker()
+    }
+
+    fun generatePatientQrCode() {
+        val email = resolvePatientEmail()
+        if (email.isBlank() || sessionManager?.getSession()?.isCaregiver == true) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isQrLoading = true, qrFeedbackMessage = null, qrErrorMessage = null) }
+            val res = medicalQrRepository.generatePatientQrToken(email)
+            _uiState.update { state ->
+                state.copy(
+                    isQrLoading = false,
+                    medicalQrStatus = res.getOrNull() ?: state.medicalQrStatus,
+                    qrFeedbackMessage = if (res.isSuccess) "Unique Medical QR code ready." else null,
+                    qrErrorMessage = res.exceptionOrNull()?.localizedMessage,
+                )
+            }
+        }
+    }
+
+    fun refreshPatientQrCode() {
+        val email = resolvePatientEmail()
+        if (email.isBlank() || sessionManager?.getSession()?.isCaregiver == true) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isQrLoading = true, qrFeedbackMessage = null, qrErrorMessage = null) }
+            val res = medicalQrRepository.regeneratePatientQrToken(email)
+            _uiState.update { state ->
+                state.copy(
+                    isQrLoading = false,
+                    medicalQrStatus = res.getOrNull() ?: state.medicalQrStatus,
+                    qrFeedbackMessage = if (res.isSuccess) "QR code refreshed. Old QR codes are now invalid." else null,
+                    qrErrorMessage = res.exceptionOrNull()?.localizedMessage,
+                )
+            }
+        }
+    }
+
+    fun savePatientQrImage(context: Context) {
+        val status = _uiState.value.medicalQrStatus ?: return
+        if (!status.hasActiveToken || status.qrPayload.isBlank()) return
+        val session = sessionManager?.getSession()
+        val profile = ProfileRepository.getCurrentProfile()
+        val name = profile.fullName.ifBlank { session?.userName.orEmpty() }.ifBlank { "Patient" }
+        val code = profile.patientCode.ifBlank { session?.patientCode.orEmpty() }
+        viewModelScope.launch {
+            _uiState.update { it.copy(qrFeedbackMessage = null, qrErrorMessage = null) }
+            val res = QrShareSaveHelper.saveQrToDeviceGallery(context, status.qrPayload, name, code)
+            _uiState.update { state ->
+                state.copy(
+                    qrFeedbackMessage = res.getOrNull(),
+                    qrErrorMessage = res.exceptionOrNull()?.localizedMessage,
+                )
+            }
+        }
+    }
+
+    fun sharePatientQrCode(context: Context) {
+        val status = _uiState.value.medicalQrStatus ?: return
+        if (!status.hasActiveToken || status.qrPayload.isBlank()) return
+        val session = sessionManager?.getSession()
+        val profile = ProfileRepository.getCurrentProfile()
+        val name = profile.fullName.ifBlank { session?.userName.orEmpty() }.ifBlank { "Patient" }
+        val code = profile.patientCode.ifBlank { session?.patientCode.orEmpty() }
+        viewModelScope.launch {
+            _uiState.update { it.copy(qrErrorMessage = null) }
+            val res = QrShareSaveHelper.shareQrImage(context, status.qrPayload, name, code)
+            res.onFailure { err ->
+                _uiState.update { it.copy(qrErrorMessage = err.localizedMessage) }
+            }
+        }
     }
 
     fun clearErrorMessage() {

@@ -9,6 +9,7 @@ import com.example.simats.data.repository.MedicationItem
 import com.example.simats.data.repository.MedicationRepository
 import com.example.simats.data.repository.ProfileRepository
 import com.example.simats.data.repository.ReminderFrequency
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.ui.dashboard.DashboardTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,7 +56,8 @@ class MedicationViewModel(
     }
 
     private fun currentEmail(): String {
-        return ProfileRepository.getCurrentProfile().email.trim()
+        val sessionEmail = SessionManager.getInstance()?.getSession()?.effectivePatientEmail.orEmpty().trim()
+        return sessionEmail.ifBlank { ProfileRepository.getCurrentProfile().email.trim() }
     }
 
     private fun recomputeDerivedState(
@@ -96,10 +98,13 @@ class MedicationViewModel(
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val hasCached = _uiState.value.medicationData.allMedications.isNotEmpty() ||
+                _uiState.value.medicationData.scheduledDoses.isNotEmpty()
+            _uiState.update { it.copy(isLoading = !hasCached, errorMessage = null) }
             try {
                 repository.loadMedications(email)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 _uiState.update { it.copy(errorMessage = "Could not sync medications: ${e.message}") }
             } finally {
                 recomputeDerivedState()

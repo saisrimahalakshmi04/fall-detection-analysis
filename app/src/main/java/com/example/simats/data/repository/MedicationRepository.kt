@@ -2,13 +2,13 @@ package com.example.simats.data.repository
 
 import com.example.simats.data.notifications.MedicationReminderScheduler
 import com.example.simats.ui.auth.LoggedInUser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -146,9 +146,11 @@ data class MedicationRoutineData(
 class MedicationRepository(
     private val sessionManager: SessionManager? = SessionManager.getInstance()
 ) {
-    private val client = OkHttpClient()
+    private val client get() = BackendConfig.httpClient
 
     companion object {
+        private const val CACHE_TTL_MS = 10_000L
+
         private val _medicationsFlow = MutableStateFlow<List<MedicationItem>>(emptyList())
         val medicationsFlow: StateFlow<List<MedicationItem>> = _medicationsFlow.asStateFlow()
 
@@ -158,7 +160,11 @@ class MedicationRepository(
         private val _globalRemindersEnabledFlow = MutableStateFlow(true)
         val globalRemindersEnabledFlow: StateFlow<Boolean> = _globalRemindersEnabledFlow.asStateFlow()
 
+        @Volatile
         private var loadedUserEmail: String = ""
+
+        @Volatile
+        private var lastFetchedAtMs: Long = 0L
 
         fun getCurrentList(): List<MedicationItem> {
             val today = todayIsoDate()
@@ -180,6 +186,7 @@ class MedicationRepository(
                 )
             }
             loadedUserEmail = ""
+            lastFetchedAtMs = 0L
             _medicationsFlow.value = emptyList()
             _doseLogsFlow.value = emptyList()
             _globalRemindersEnabledFlow.value = true
@@ -563,16 +570,30 @@ class MedicationRepository(
             )
     }
 
-    suspend fun loadMedications(email: String) {
+    private fun rescheduleAlarmsIfPatient(userEmail: String, medications: List<MedicationItem>, globalEnabled: Boolean) {
+        if (sessionManager?.getSession()?.isCaregiver == true) return
+        MedicationReminderScheduler.rescheduleAllForUser(
+            context = MedicationReminderScheduler.getAppContext(),
+            userEmail = userEmail,
+            medications = medications,
+            globalRemindersEnabled = globalEnabled,
+        )
+    }
+
+    suspend fun loadMedications(email: String, forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
-        if (userEmail.isBlank()) return
+        if (userEmail.isBlank()) return@withContext
 
         // If switching user accounts, reset in-memory state immediately for strict isolation
-        if (!loadedUserEmail.equals(userEmail, ignoreCase = true)) {
+        val isSameUser = loadedUserEmail.equals(userEmail, ignoreCase = true)
+        if (!isSameUser) {
             _medicationsFlow.value = emptyList()
             _doseLogsFlow.value = emptyList()
             _globalRemindersEnabledFlow.value = true
+            lastFetchedAtMs = 0L
             loadedUserEmail = userEmail
+        } else if (!forceRefresh && (System.currentTimeMillis() - lastFetchedAtMs) < CACHE_TTL_MS) {
+            return@withContext
         }
 
         // 1. Load cached data for this specific user from DataStore immediately
@@ -598,13 +619,8 @@ class MedicationRepository(
         // 2. Sync authoritative state from PHP/MySQL backend
         fetchFromBackend(userEmail)
 
-        // 3. Schedule local alarms for active reminders
-        MedicationReminderScheduler.rescheduleAllForUser(
-            context = MedicationReminderScheduler.getAppContext(),
-            userEmail = userEmail,
-            medications = _medicationsFlow.value,
-            globalRemindersEnabled = _globalRemindersEnabledFlow.value,
-        )
+        // 3. Schedule local alarms for active reminders (Patient device only)
+        rescheduleAlarmsIfPatient(userEmail, _medicationsFlow.value, _globalRemindersEnabledFlow.value)
     }
 
     suspend fun addMedication(
@@ -659,12 +675,7 @@ class MedicationRepository(
         val updated = _medicationsFlow.value + newItem
         _medicationsFlow.value = updated
         persistLocal(userEmail)
-        MedicationReminderScheduler.rescheduleAllForUser(
-            context = MedicationReminderScheduler.getAppContext(),
-            userEmail = userEmail,
-            medications = updated,
-            globalRemindersEnabled = _globalRemindersEnabledFlow.value,
-        )
+        rescheduleAlarmsIfPatient(userEmail, updated, _globalRemindersEnabledFlow.value)
         return Result.success(newItem)
     }
 
@@ -720,12 +731,7 @@ class MedicationRepository(
         if (edited != null) {
             postMedicationEditToBackend(userEmail, edited)
         }
-        MedicationReminderScheduler.rescheduleAllForUser(
-            context = MedicationReminderScheduler.getAppContext(),
-            userEmail = userEmail,
-            medications = updated,
-            globalRemindersEnabled = _globalRemindersEnabledFlow.value,
-        )
+        rescheduleAlarmsIfPatient(userEmail, updated, _globalRemindersEnabledFlow.value)
         return Result.success(Unit)
     }
 
@@ -736,12 +742,7 @@ class MedicationRepository(
         _medicationsFlow.value = updated
         persistLocal(userEmail)
         postMedicationDeleteToBackend(userEmail, id)
-        MedicationReminderScheduler.rescheduleAllForUser(
-            context = MedicationReminderScheduler.getAppContext(),
-            userEmail = userEmail,
-            medications = updated,
-            globalRemindersEnabled = _globalRemindersEnabledFlow.value,
-        )
+        rescheduleAlarmsIfPatient(userEmail, updated, _globalRemindersEnabledFlow.value)
         return Result.success(Unit)
     }
 
@@ -809,12 +810,7 @@ class MedicationRepository(
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
         _globalRemindersEnabledFlow.value = enabled
         persistLocal(userEmail)
-        MedicationReminderScheduler.rescheduleAllForUser(
-            context = MedicationReminderScheduler.getAppContext(),
-            userEmail = userEmail,
-            medications = _medicationsFlow.value,
-            globalRemindersEnabled = enabled,
-        )
+        rescheduleAlarmsIfPatient(userEmail, _medicationsFlow.value, enabled)
         postReminderPrefsToBackend(userEmail, enabled)
     }
 
@@ -970,24 +966,31 @@ class MedicationRepository(
     }
 
     private suspend fun fetchFromBackend(email: String) {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
         withContext(Dispatchers.IO) {
             val encodedEmail = try {
                 URLEncoder.encode(email, "UTF-8")
             } catch (_: Exception) {
                 email
             }
-            for (base in BackendConfig.getPreferredBaseUrls()) {
+            val encActor = try {
+                URLEncoder.encode(actorEmail, "UTF-8")
+            } catch (_: Exception) {
+                actorEmail
+            }
+            val qs = if (encActor.isNotBlank()) "email=$encodedEmail&actor_email=$encActor" else "email=$encodedEmail"
+            for (base in BackendConfig.resolveBaseUrls()) {
                 try {
                     val req = Request.Builder()
-                        .url("$base/medication/medication_list.php?email=$encodedEmail")
+                        .url("$base/medication/medication_list.php?$qs")
                         .addHeader("ngrok-skip-browser-warning", "true")
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
+                        val safe = BackendConfig.parseSafeJsonResponse(resp)
+                        val obj = safe.json
+                        if (obj != null && safe.isHttpSuccess) {
                             BackendConfig.markUrlWorking(base)
-                            val body = resp.body?.string().orEmpty()
-                            val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
                                 val medsArr = obj.optJSONArray("medications")
                                 val parsedMeds = mutableListOf<MedicationItem>()
@@ -1009,23 +1012,29 @@ class MedicationRepository(
                                 _doseLogsFlow.value = parsedLogs
                                 _globalRemindersEnabledFlow.value = remEnabled
                                 persistLocal(email)
+                                lastFetchedAtMs = System.currentTimeMillis()
                                 return@withContext
                             }
+                            lastFetchedAtMs = System.currentTimeMillis()
+                            return@withContext
                         } else {
                             BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {
-                    BackendConfig.markUrlFailed(base)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    BackendConfig.markUrlFailed(base, e)
                 }
             }
         }
     }
 
     private suspend fun postMedicationAddToBackend(email: String, item: MedicationItem): String? {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
         return withContext(Dispatchers.IO) {
             val json = JSONObject().apply {
                 put("email", email)
+                if (actorEmail.isNotBlank()) put("actor_email", actorEmail)
                 put("action", "add")
                 put("name", item.name)
                 put("dosage", item.dosage)
@@ -1040,7 +1049,7 @@ class MedicationRepository(
                 put("reminder_enabled", if (item.reminderEnabled) 1 else 0)
             }
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            for (base in BackendConfig.getPreferredBaseUrls()) {
+            for (base in BackendConfig.resolveBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base/medication/medication_save.php")
@@ -1048,9 +1057,10 @@ class MedicationRepository(
                         .post(body)
                         .build()
                     client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
+                        val safe = BackendConfig.parseSafeJsonResponse(resp)
+                        val respObj = safe.json
+                        if (respObj != null && safe.isHttpSuccess) {
                             BackendConfig.markUrlWorking(base)
-                            val respObj = JSONObject(resp.body?.string().orEmpty())
                             if (respObj.optBoolean("success", false)) {
                                 val newId = respObj.optString("id")
                                 if (newId.isNotBlank() && newId != "0") {
@@ -1061,8 +1071,9 @@ class MedicationRepository(
                             BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {
-                    BackendConfig.markUrlFailed(base)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    BackendConfig.markUrlFailed(base, e)
                 }
             }
             null
@@ -1144,6 +1155,10 @@ class MedicationRepository(
     }
 
     private fun postRawJsonToSave(json: JSONObject) {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
+        if (actorEmail.isNotBlank() && !json.has("actor_email")) {
+            json.put("actor_email", actorEmail)
+        }
         val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         for (base in BackendConfig.getPreferredBaseUrls()) {
             try {
@@ -1160,8 +1175,9 @@ class MedicationRepository(
                         BackendConfig.markUrlFailed(base)
                     }
                 }
-            } catch (_: Exception) {
-                BackendConfig.markUrlFailed(base)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                BackendConfig.markUrlFailed(base, e)
             }
         }
     }

@@ -10,8 +10,12 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.simats.ui.components.ClinicalBottomNavBar
+import com.example.simats.ui.theme.CardBorder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,6 +104,8 @@ fun LiveMonitoringScreen(
     onNavigateDetectionResult: () -> Unit = onNavigateAiAnalysis,
     onNavigateEmergencyAlert: () -> Unit = onNavigateDetectionResult,
     onBottomTabSelected: (DashboardTab) -> Unit = { if (it == DashboardTab.HOME) onNavigateBack() },
+    isCaregiverMode: Boolean = false,
+    showBottomBar: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -128,10 +134,14 @@ fun LiveMonitoringScreen(
     }
 
     // Check camera permission & keep live clock ticking
-    LaunchedEffect(Unit) {
-        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        viewModel.syncCameraPermission(hasPerm)
-        viewModel.loadCctvCameras()
+    LaunchedEffect(isCaregiverMode) {
+        if (isCaregiverMode) {
+            viewModel.forceCctvOnlyMode()
+        } else {
+            val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            viewModel.syncCameraPermission(hasPerm)
+            viewModel.loadCctvCameras()
+        }
         while (true) {
             liveTimestamp = safeLiveTimestamp()
             delay(1000L)
@@ -153,13 +163,15 @@ fun LiveMonitoringScreen(
     // Clean lifecycle binding for CameraX & ML Kit Vision Analyzer (Pose + Object Detection + Video Buffer)
     // Runs when Phone Camera is selected and active; unbinds completely when switching lenses or pausing
     DisposableEffect(
+        isCaregiverMode,
         uiState.selectedCameraSource,
         uiState.isPhoneCameraActive,
         uiState.hasCameraPermission,
         uiState.isFrontCamera,
         lifecycleOwner,
     ) {
-        if (uiState.selectedCameraSource != MonitoringCameraSource.PHONE ||
+        if (isCaregiverMode ||
+            uiState.selectedCameraSource != MonitoringCameraSource.PHONE ||
             !uiState.isPhoneCameraActive ||
             !uiState.hasCameraPermission
         ) {
@@ -292,8 +304,8 @@ fun LiveMonitoringScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 74.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(bottom = 84.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header Bar
@@ -330,29 +342,62 @@ fun LiveMonitoringScreen(
                 )
             }
 
-            // Two Camera Source Options: Connect CCTV Camera vs Connect Phone Camera
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "SELECT CAMERA SOURCE",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextTeal,
-                    letterSpacing = 0.5.sp,
-                )
+            if (!isCaregiverMode) {
+                // Two Camera Source Options: Connect CCTV Camera vs Connect Phone Camera
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "SELECT CAMERA SOURCE",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextTeal,
+                        letterSpacing = 0.5.sp,
+                    )
 
-                CameraSourceSegmentedSwitcher(
-                    selectedSource = uiState.selectedCameraSource,
-                    onSelectSource = { source -> viewModel.selectCameraSource(source) },
-                )
+                    CameraSourceSegmentedSwitcher(
+                        selectedSource = uiState.selectedCameraSource,
+                        onSelectSource = { source -> viewModel.selectCameraSource(source) },
+                    )
+                }
+            } else {
+                // Caregiver explicit CCTV Connect / Disconnect quick control
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val isConnected = uiState.monitoringStatus == CctvMonitoringStatus.ACTIVE
+                    Button(
+                        onClick = {
+                            if (isConnected) viewModel.stopMonitoring() else viewModel.enableCctvMonitoring()
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isConnected) Color(0xFFDC2626) else PrimaryBlue,
+                        ),
+                    ) {
+                        Text(
+                            text = if (isConnected) "Disconnect Camera" else "Connect Camera",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Button(
+                        onClick = { viewModel.openAddCameraDialog() },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PulseTeal),
+                    ) {
+                        Text("+ Add CCTV", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
             // ==========================================
             // CONDITIONAL CONTENT: CCTV vs PHONE CAMERA
             // ==========================================
-            if (uiState.selectedCameraSource == MonitoringCameraSource.CCTV) {
+            if (isCaregiverMode || uiState.selectedCameraSource == MonitoringCameraSource.CCTV) {
                 // CCTV Mode: Camera Selector Row (+ Connect CCTV Camera & Manage Cameras)
                 CctvCameraSelectorRow(
                     cameras = uiState.registeredCameras,
@@ -438,6 +483,7 @@ fun LiveMonitoringScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
                     color = Color.White,
+                    border = BorderStroke(1.dp, CardBorder),
                     shadowElevation = 2.dp,
                 ) {
                     Column(
@@ -925,15 +971,16 @@ fun LiveMonitoringScreen(
             )
         }
 
-        // Bottom Navigation Bar
-        DashboardBottomNavBar(
-            selectedTab = DashboardTab.HOME,
-            onTabSelected = { tab ->
-                viewModel.onTabSelected(tab)
-                onBottomTabSelected(tab)
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (showBottomBar) {
+            ClinicalBottomNavBar(
+                selectedTab = DashboardTab.HOME,
+                onTabSelected = { tab ->
+                    viewModel.onTabSelected(tab)
+                    onBottomTabSelected(tab)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 

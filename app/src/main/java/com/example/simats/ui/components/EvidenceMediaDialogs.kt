@@ -36,6 +36,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,19 +66,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.simats.data.repository.BackendConfig
 import com.example.simats.data.repository.FallEvidenceManager
 import com.example.simats.ui.theme.PrimaryBlue
 import com.example.simats.ui.theme.PulseTeal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import java.io.File
 import java.util.Locale
 
 private const val PLAYER_TAG = "IncidentVideoPlayer"
 private val imageMemoryCache = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
-private val imageHttpClient = OkHttpClient()
+private val imageHttpClient get() = BackendConfig.fastProbeClient
 
 @Composable
 fun CapturedPhotoImage(
@@ -87,25 +88,33 @@ fun CapturedPhotoImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
+    val fileCacheKey = photoPath?.takeIf { it.isNotBlank() }?.let { "file:$it" }
     var remoteBitmap by remember(photoUrl) {
         mutableStateOf(photoUrl?.let { imageMemoryCache[it] })
     }
     var isLoadingRemote by remember(photoUrl) { mutableStateOf(false) }
 
-    val localBitmap = remember(photoPath) {
-        if (photoPath.isNullOrBlank()) {
-            null
-        } else {
-            val file = File(photoPath)
-            if (file.exists() && file.canRead()) {
-                try {
-                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                } catch (_: Exception) {
+    val localBitmap by produceState(
+        initialValue = fileCacheKey?.let { imageMemoryCache[it] },
+        key1 = photoPath,
+    ) {
+        if (value == null && !photoPath.isNullOrBlank()) {
+            val decoded = withContext(Dispatchers.IO) {
+                val file = File(photoPath)
+                if (file.exists() && file.canRead()) {
+                    try {
+                        BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
                     null
                 }
-            } else {
-                null
             }
+            if (decoded != null && fileCacheKey != null) {
+                imageMemoryCache[fileCacheKey] = decoded
+            }
+            value = decoded
         }
     }
 
@@ -275,31 +284,35 @@ fun IncidentVideoPlayerDialog(
     val isRemoteUrl = videoPathOrUrl.startsWith("http://", ignoreCase = true) ||
         videoPathOrUrl.startsWith("https://", ignoreCase = true)
 
-    // Strictly verify the video belongs to THIS incidentId and is valid/playable
-    val preValidationError = remember(incidentId, videoPathOrUrl, retryKey) {
-        if (incidentId.isBlank() || videoPathOrUrl.isBlank()) {
-            "Video unavailable for this incident."
-        } else {
-            val ownershipCheck = FallEvidenceManager.verifyVideoBelongsToIncident(incidentId, videoPathOrUrl)
-            if (!ownershipCheck.isValid) {
-                Log.e(PLAYER_TAG, "Video ownership/integrity check failed for incident=$incidentId path=$videoPathOrUrl: ${ownershipCheck.errorReason}")
-                ownershipCheck.errorReason ?: "Video unavailable for this incident."
+    // Strictly verify the video belongs to THIS incidentId and is valid/playable off the main thread
+    var validationResolved by remember(incidentId, videoPathOrUrl, retryKey) { mutableStateOf(false) }
+    var preValidationError by remember(incidentId, videoPathOrUrl, retryKey) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(incidentId, videoPathOrUrl, retryKey) {
+        validationResolved = false
+        preValidationError = withContext(Dispatchers.IO) {
+            if (incidentId.isBlank() || videoPathOrUrl.isBlank()) {
+                "Video unavailable for this incident."
             } else {
-                null
+                val ownershipCheck = FallEvidenceManager.verifyVideoBelongsToIncident(incidentId, videoPathOrUrl)
+                if (!ownershipCheck.isValid) {
+                    Log.e(PLAYER_TAG, "Video ownership/integrity check failed for incident=$incidentId path=$videoPathOrUrl: ${ownershipCheck.errorReason}")
+                    ownershipCheck.errorReason ?: "Video unavailable for this incident."
+                } else {
+                    null
+                }
             }
         }
+        validationResolved = true
     }
 
-    val exoPlayer = remember(incidentId, videoPathOrUrl, retryKey) {
-        if (preValidationError != null) {
+    val exoPlayer = remember(incidentId, videoPathOrUrl, retryKey, validationResolved, preValidationError) {
+        if (!validationResolved || preValidationError != null) {
             null
         } else {
             try {
-                // Disable HTTP disk cache completely so remote incident videos are never served stale
-                val httpClient = OkHttpClient.Builder()
-                    .cache(null)
-                    .build()
-                val okHttpFactory = OkHttpDataSource.Factory(httpClient)
+                // Reuse shared uncached pooled client so remote incident videos are never served stale
+                val okHttpFactory = OkHttpDataSource.Factory(BackendConfig.uncachedHttpClient)
                     .setDefaultRequestProperties(
                         mapOf(
                             "ngrok-skip-browser-warning" to "true",
@@ -335,8 +348,12 @@ fun IncidentVideoPlayerDialog(
     }
 
     // Observe ExoPlayer playback state, duration, and errors + stop/clear/release cleanly on switch or dispose
-    DisposableEffect(incidentId, videoPathOrUrl, exoPlayer, lifecycleOwner) {
-        if (exoPlayer == null) {
+    DisposableEffect(incidentId, videoPathOrUrl, validationResolved, exoPlayer, lifecycleOwner) {
+        if (!validationResolved) {
+            isLoading = true
+            errorMessage = null
+            onDispose { }
+        } else if (exoPlayer == null) {
             isLoading = false
             errorMessage = preValidationError ?: errorMessage ?: "Video unavailable for this incident."
             onDispose { }

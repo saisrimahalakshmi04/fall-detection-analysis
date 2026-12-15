@@ -21,9 +21,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextStyle
+import com.example.simats.ui.components.ClinicalBottomNavBar
+import com.example.simats.ui.components.ClipboardNoteIcon
+import com.example.simats.ui.components.ShieldCheckIcon
+import com.example.simats.ui.components.WarningTriangleIcon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -136,6 +148,7 @@ fun UserProfileScreen(
     onNavigateHome: () -> Unit = {},
     onBottomTabSelected: (DashboardTab) -> Unit = { if (it == DashboardTab.HOME) onNavigateHome() },
     onLogout: () -> Unit = {},
+    showBottomBar: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val data = uiState.profileData
@@ -473,6 +486,208 @@ fun UserProfileScreen(
                 }
             }
 
+            // Medical Information (Patient) OR Linked Patient Management (Caregiver)
+            if (!data.isCaregiver) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Medical & Emergency Information",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        if (data.patientCode.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFEDF5FF),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "Share Patient ID ${data.patientCode} with your caregiver so they can link and monitor you.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = PrimaryBlue,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.Top) {
+                            ClipboardNoteIcon(modifier = Modifier.size(18.dp), color = PrimaryBlue)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text("Medical conditions", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text(
+                                    text = data.medicalConditions.ifBlank { "None listed · Tap Edit Profile to add" },
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = OrbitLineColor, thickness = 1.dp)
+                        Row(verticalAlignment = Alignment.Top) {
+                            WarningTriangleIcon(modifier = Modifier.size(18.dp), color = Color(0xFFD97706))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text("Allergies", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text(
+                                    text = data.allergies.ifBlank { "No known allergies recorded" },
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = OrbitLineColor, thickness = 1.dp)
+                        Row(verticalAlignment = Alignment.Top) {
+                            ShieldCheckIcon(modifier = Modifier.size(18.dp), color = PulseTeal)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text("Blood group & emergency instructions", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                val bgText = if (data.bloodGroup.isNotBlank()) "Blood Group: ${data.bloodGroup} · " else ""
+                                Text(
+                                    text = "$bgText${data.emergencyMedicalInfo.ifBlank { "No special emergency instructions added" }}",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        if (uiState.linkedCaregivers.isNotEmpty()) {
+                            HorizontalDivider(color = OrbitLineColor, thickness = 1.dp)
+                            Text("Linked Caregivers", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            uiState.linkedCaregivers.forEach { cg ->
+                                Text(
+                                    text = "• ${cg.fullname} (${cg.relationship}) · ${cg.phone.ifBlank { cg.email }}",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                PatientMedicalQrSection(
+                    patientName = data.name,
+                    patientCode = data.patientCode,
+                    bloodGroup = data.bloodGroup,
+                    qrStatus = uiState.medicalQrStatus,
+                    medicalBundle = uiState.medicalBundle,
+                    isQrLoading = uiState.isQrLoading,
+                    qrMessage = uiState.qrActionMessage,
+                    qrError = uiState.qrActionError,
+                    onToggleConsent = viewModel::toggleQrConsent,
+                    onRegenerateQr = viewModel::regenerateMedicalQr,
+                    onRevokeQr = viewModel::revokeMedicalQr,
+                    onAddCondition = viewModel::addCondition,
+                    onDeleteCondition = viewModel::deleteCondition,
+                    onAddTreatment = viewModel::addTreatment,
+                    onDeleteTreatment = viewModel::deleteTreatment,
+                    onAddAppointment = viewModel::addAppointment,
+                    onDeleteAppointment = viewModel::deleteAppointment,
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Assigned Patients (${uiState.linkedPatients.size})",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "+ Link Patient",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
+                                modifier = Modifier.clickable { viewModel.openLinkDialog() },
+                            )
+                        }
+                        uiState.linkMessage?.let { msg ->
+                            Text(msg, fontSize = 12.sp, color = PulseTeal, fontWeight = FontWeight.Medium)
+                        }
+                        if (uiState.linkedPatients.isEmpty()) {
+                            Text(
+                                text = "No patient linked yet. Tap '+ Link Patient' and enter their Patient ID (e.g. SF-1001), email, or phone.",
+                                fontSize = 12.sp,
+                                color = TextSecondary,
+                            )
+                        } else {
+                            uiState.linkedPatients.forEach { patient ->
+                                val isSelected = uiState.selectedPatient?.email.equals(patient.email, ignoreCase = true)
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { viewModel.selectPatient(patient) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) Color(0xFFEDF5FF) else Color(0xFFF8FAFC),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${patient.fullname} (${patient.patientCode})",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                            )
+                                            Text(
+                                                text = "${patient.relationship} · ${patient.phone.ifBlank { patient.email }}",
+                                                fontSize = 11.sp,
+                                                color = TextSecondary,
+                                            )
+                                            if (patient.medicalConditions.isNotBlank() || patient.allergies.isNotBlank()) {
+                                                Text(
+                                                    text = listOfNotNull(
+                                                        patient.medicalConditions.takeIf { it.isNotBlank() }?.let { "Cond: $it" },
+                                                        patient.allergies.takeIf { it.isNotBlank() }?.let { "Allergy: $it" },
+                                                    ).joinToString(" · "),
+                                                    fontSize = 11.sp,
+                                                    color = TextSecondary,
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Surface(shape = CircleShape, color = PulseTeal) {
+                                                Text(
+                                                    text = "Active",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // My Care Connections Section
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -653,14 +868,66 @@ fun UserProfileScreen(
             )
         }
 
-        // Bottom Navigation Bar
-        DashboardBottomNavBar(
-            selectedTab = DashboardTab.PROFILE,
-            onTabSelected = { tab ->
-                viewModel.onTabSelected(tab)
-                onBottomTabSelected(tab)
+        if (showBottomBar) {
+            ClinicalBottomNavBar(
+                selectedTab = DashboardTab.PROFILE,
+                onTabSelected = { tab ->
+                    viewModel.onTabSelected(tab)
+                    onBottomTabSelected(tab)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+
+    if (uiState.showLinkDialog) {
+        var identifier by remember { mutableStateOf("") }
+        var relationship by remember { mutableStateOf(data.relationshipLabel.ifBlank { "Family Caregiver" }) }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissLinkDialog() },
+            title = { Text("Link Patient Account", fontWeight = FontWeight.Bold, color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter the patient's Safe Fall ID (e.g. SF-1001), email, or phone number.",
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                    )
+                    OutlinedTextField(
+                        value = identifier,
+                        onValueChange = { identifier = it },
+                        label = { Text("Patient ID / Email / Phone") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = TextPrimary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = relationship,
+                        onValueChange = { relationship = it },
+                        label = { Text("Relationship (e.g. Son, Daughter, Nurse)") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = TextPrimary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    uiState.linkError?.let { err ->
+                        Text(err, fontSize = 12.sp, color = Color(0xFFDC2626))
+                    }
+                }
             },
-            modifier = Modifier.align(Alignment.BottomCenter),
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.linkPatient(identifier, relationship) },
+                    enabled = !uiState.isLinkingPatient,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                ) {
+                    Text(if (uiState.isLinkingPatient) "Linking..." else "Link Patient")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissLinkDialog() }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
         )
     }
 }

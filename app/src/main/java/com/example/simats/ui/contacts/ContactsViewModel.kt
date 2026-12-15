@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.simats.data.repository.ContactsRepository
 import com.example.simats.data.repository.ProfileRepository
+import com.example.simats.data.repository.SessionManager
 import com.example.simats.ui.dashboard.DashboardTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,10 @@ class ContactsViewModel(
         refreshData()
     }
 
-    private fun currentEmail(): String = ProfileRepository.getCurrentProfile().email.trim()
+    private fun currentEmail(): String {
+        val sessionEmail = SessionManager.getInstance()?.getSession()?.effectivePatientEmail.orEmpty().trim()
+        return sessionEmail.ifBlank { ProfileRepository.getCurrentProfile().email.trim() }
+    }
 
     fun refreshData() {
         val email = currentEmail()
@@ -66,6 +70,7 @@ class ContactsViewModel(
         phoneNumber: String,
         relationship: String,
         isPrimary: Boolean,
+        shareLocation: Boolean = true,
         onSuccess: () -> Unit,
     ) {
         val validationError = validate(name, countryCode, phoneNumber, relationship)
@@ -83,6 +88,7 @@ class ContactsViewModel(
                 phoneNumber = phoneNumber,
                 relationship = relationship,
                 isPrimary = isPrimary,
+                shareLocation = shareLocation,
             )
             _uiState.update {
                 it.copy(
@@ -102,6 +108,7 @@ class ContactsViewModel(
         phoneNumber: String,
         relationship: String,
         isPrimary: Boolean,
+        shareLocation: Boolean = true,
         onSuccess: () -> Unit,
     ) {
         val validationError = validate(name, countryCode, phoneNumber, relationship)
@@ -120,6 +127,7 @@ class ContactsViewModel(
                 phoneNumber = phoneNumber,
                 relationship = relationship,
                 isPrimary = isPrimary,
+                shareLocation = shareLocation,
             )
             _uiState.update {
                 it.copy(

@@ -13,26 +13,45 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "user_session")
 
 data class UserSession(
     val isLoggedIn: Boolean = false,
+    val userId: String = "",
     val userName: String = "",
     val userEmail: String = "",
     val userPhone: String = "",
-)
+    val role: String = "PATIENT",
+    val patientCode: String = "",
+    val linkedPatientEmail: String = "",
+    val linkedPatientName: String = "",
+    val linkedPatientId: String = "",
+    val linkedPatientCode: String = "",
+) {
+    val isCaregiver: Boolean get() = role.equals("CAREGIVER", ignoreCase = true)
+    val actorEmail: String get() = userEmail
+    val effectivePatientEmail: String
+        get() = if (isCaregiver) linkedPatientEmail else userEmail
+}
 
 class SessionManager private constructor(private val context: Context) {
 
     companion object {
         private val KEY_IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
+        private val KEY_USER_ID = stringPreferencesKey("user_id")
         private val KEY_USER_NAME = stringPreferencesKey("user_name")
         private val KEY_USER_EMAIL = stringPreferencesKey("user_email")
         private val KEY_USER_PHONE = stringPreferencesKey("user_phone")
+        private val KEY_USER_ROLE = stringPreferencesKey("user_role")
+        private val KEY_PATIENT_CODE = stringPreferencesKey("user_patient_code")
+        private val KEY_LINKED_PATIENT_EMAIL = stringPreferencesKey("linked_patient_email")
+        private val KEY_LINKED_PATIENT_NAME = stringPreferencesKey("linked_patient_name")
+        private val KEY_LINKED_PATIENT_ID = stringPreferencesKey("linked_patient_id")
+        private val KEY_LINKED_PATIENT_CODE = stringPreferencesKey("linked_patient_code")
 
-        // Active profile keys
         private val KEY_PROFILE_FULL_NAME = stringPreferencesKey("profile_full_name")
         private val KEY_PROFILE_DOB = stringPreferencesKey("profile_dob")
         private val KEY_PROFILE_GENDER = stringPreferencesKey("profile_gender")
@@ -50,9 +69,7 @@ class SessionManager private constructor(private val context: Context) {
             }
         }
 
-        fun getInstance(): SessionManager? {
-            return instance
-        }
+        fun getInstance(): SessionManager? = instance
 
         fun getInstance(context: Context): SessionManager {
             return instance ?: initialize(context)
@@ -70,31 +87,76 @@ class SessionManager private constructor(private val context: Context) {
         .map { preferences ->
             UserSession(
                 isLoggedIn = preferences[KEY_IS_LOGGED_IN] ?: false,
+                userId = preferences[KEY_USER_ID].orEmpty(),
                 userName = preferences[KEY_USER_NAME].orEmpty(),
                 userEmail = preferences[KEY_USER_EMAIL].orEmpty(),
                 userPhone = preferences[KEY_USER_PHONE].orEmpty(),
+                role = preferences[KEY_USER_ROLE].orEmpty().ifBlank { "PATIENT" },
+                patientCode = preferences[KEY_PATIENT_CODE].orEmpty(),
+                linkedPatientEmail = preferences[KEY_LINKED_PATIENT_EMAIL].orEmpty(),
+                linkedPatientName = preferences[KEY_LINKED_PATIENT_NAME].orEmpty(),
+                linkedPatientId = preferences[KEY_LINKED_PATIENT_ID].orEmpty(),
+                linkedPatientCode = preferences[KEY_LINKED_PATIENT_CODE].orEmpty(),
             )
         }
+
+    fun getAppContext(): Context = context
 
     suspend fun saveSession(
         isLoggedIn: Boolean,
         userName: String,
         userEmail: String,
         userPhone: String = "",
+        role: String = "PATIENT",
+        userId: String = "",
+        patientCode: String = "",
+        linkedPatientEmail: String = "",
+        linkedPatientName: String = "",
+        linkedPatientId: String = "",
+        linkedPatientCode: String = "",
     ) {
         context.dataStore.edit { preferences ->
             preferences[KEY_IS_LOGGED_IN] = isLoggedIn
+            preferences[KEY_USER_ID] = userId
             preferences[KEY_USER_NAME] = userName
             preferences[KEY_USER_EMAIL] = userEmail
             preferences[KEY_USER_PHONE] = userPhone
+            preferences[KEY_USER_ROLE] = if (role.equals("CAREGIVER", ignoreCase = true)) "CAREGIVER" else "PATIENT"
+            preferences[KEY_PATIENT_CODE] = patientCode
+            preferences[KEY_LINKED_PATIENT_EMAIL] = linkedPatientEmail
+            preferences[KEY_LINKED_PATIENT_NAME] = linkedPatientName
+            preferences[KEY_LINKED_PATIENT_ID] = linkedPatientId
+            preferences[KEY_LINKED_PATIENT_CODE] = linkedPatientCode
+        }
+    }
+
+    suspend fun saveLinkedPatient(
+        patientEmail: String,
+        patientName: String,
+        patientId: String,
+        patientCode: String,
+    ) {
+        context.dataStore.edit { preferences ->
+            preferences[KEY_LINKED_PATIENT_EMAIL] = patientEmail
+            preferences[KEY_LINKED_PATIENT_NAME] = patientName
+            preferences[KEY_LINKED_PATIENT_ID] = patientId
+            preferences[KEY_LINKED_PATIENT_CODE] = patientCode
         }
     }
 
     suspend fun clearSession() {
         context.dataStore.edit { preferences ->
             preferences[KEY_IS_LOGGED_IN] = false
+            preferences[KEY_USER_ID] = ""
             preferences[KEY_USER_NAME] = ""
-            // We retain user profiles so logging back in restores profile details and photo!
+            preferences[KEY_USER_EMAIL] = ""
+            preferences[KEY_USER_PHONE] = ""
+            preferences[KEY_USER_ROLE] = "PATIENT"
+            preferences[KEY_PATIENT_CODE] = ""
+            preferences[KEY_LINKED_PATIENT_EMAIL] = ""
+            preferences[KEY_LINKED_PATIENT_NAME] = ""
+            preferences[KEY_LINKED_PATIENT_ID] = ""
+            preferences[KEY_LINKED_PATIENT_CODE] = ""
         }
     }
 
@@ -106,9 +168,9 @@ class SessionManager private constructor(private val context: Context) {
         }
     }
 
-    suspend fun getSession(): UserSession {
+    fun getSession(): UserSession {
         return try {
-            userSessionFlow.first()
+            runBlocking { userSessionFlow.first() }
         } catch (_: Exception) {
             UserSession()
         }
@@ -117,7 +179,6 @@ class SessionManager private constructor(private val context: Context) {
     suspend fun saveUserProfile(profile: UserProfile) {
         val emailKey = profile.email.trim().lowercase().replace("[^a-zA-Z0-9]".toRegex(), "_")
         context.dataStore.edit { preferences ->
-            // Save active profile keys
             preferences[KEY_PROFILE_FULL_NAME] = profile.fullName
             preferences[KEY_PROFILE_DOB] = profile.dateOfBirth
             preferences[KEY_PROFILE_GENDER] = profile.gender
@@ -126,10 +187,10 @@ class SessionManager private constructor(private val context: Context) {
             preferences[KEY_PROFILE_PHOTO_PATH] = profile.profilePhotoUri.orEmpty()
             preferences[KEY_PROFILE_EMAIL] = profile.email
 
-            // Update session user name
-            preferences[KEY_USER_NAME] = profile.fullName
+            if (preferences[KEY_USER_EMAIL].orEmpty().equals(profile.email, ignoreCase = true) && profile.fullName.isNotBlank()) {
+                preferences[KEY_USER_NAME] = profile.fullName
+            }
 
-            // Save under user-specific account keys
             if (emailKey.isNotBlank()) {
                 preferences[stringPreferencesKey("user_${emailKey}_fullname")] = profile.fullName
                 preferences[stringPreferencesKey("user_${emailKey}_dob")] = profile.dateOfBirth
@@ -138,66 +199,47 @@ class SessionManager private constructor(private val context: Context) {
                 preferences[stringPreferencesKey("user_${emailKey}_address")] = profile.homeAddress
                 preferences[stringPreferencesKey("user_${emailKey}_photo")] = profile.profilePhotoUri.orEmpty()
                 preferences[stringPreferencesKey("user_${emailKey}_email")] = profile.email
+                preferences[stringPreferencesKey("user_${emailKey}_role")] = profile.role
+                preferences[stringPreferencesKey("user_${emailKey}_code")] = profile.patientCode
+                preferences[stringPreferencesKey("user_${emailKey}_med_cond")] = profile.medicalConditions
+                preferences[stringPreferencesKey("user_${emailKey}_allergies")] = profile.allergies
+                preferences[stringPreferencesKey("user_${emailKey}_emerg_med")] = profile.emergencyMedicalInfo
+                preferences[stringPreferencesKey("user_${emailKey}_rel")] = profile.relationshipLabel
+                if (profile.age != null) {
+                    preferences[intPreferencesKey("user_${emailKey}_age")] = profile.age
+                }
             }
         }
     }
 
     suspend fun loadUserProfileForUser(email: String): UserProfile {
-        val emailKey = email.trim().lowercase().replace("[^a-zA-Z0-9]".toRegex(), "_")
+        val cleanEmail = email.trim()
+        if (cleanEmail.isBlank()) return UserProfile()
+        val emailKey = cleanEmail.lowercase().replace("[^a-zA-Z0-9]".toRegex(), "_")
         return try {
             val preferences = context.dataStore.data.first()
+            val accountName = preferences[stringPreferencesKey("user_${emailKey}_fullname")].orEmpty()
+            val savedEmail = preferences[stringPreferencesKey("user_${emailKey}_email")].orEmpty()
+                .ifBlank { cleanEmail }
 
-            val accountName = if (emailKey.isNotBlank()) {
-                preferences[stringPreferencesKey("user_${emailKey}_fullname")]
-            } else null
-
-            val sessionName = preferences[KEY_USER_NAME].takeIf { !it.isNullOrBlank() }
-            val sessionPhone = preferences[KEY_USER_PHONE].takeIf { !it.isNullOrBlank() }
-
-            if (!accountName.isNullOrBlank()) {
-                val phone = preferences[stringPreferencesKey("user_${emailKey}_phone")].takeIf { !it.isNullOrBlank() }
-                    ?: sessionPhone ?: "+1 (415) 555-0124"
-                val address = preferences[stringPreferencesKey("user_${emailKey}_address")].takeIf { !it.isNullOrBlank() }
-                    ?: "24 Maple Avenue, San Francisco"
-                val dob = preferences[stringPreferencesKey("user_${emailKey}_dob")].takeIf { !it.isNullOrBlank() }
-                    ?: "14 Aug 1954"
-                val gender = preferences[stringPreferencesKey("user_${emailKey}_gender")].takeIf { !it.isNullOrBlank() }
-                    ?: "Woman"
-                val photo = preferences[stringPreferencesKey("user_${emailKey}_photo")].takeIf { !it.isNullOrBlank() }
-                val savedEmail = preferences[stringPreferencesKey("user_${emailKey}_email")].takeIf { !it.isNullOrBlank() }
-                    ?: email.ifBlank { "eleanor.williams@email.com" }
-
-                UserProfile(
-                    fullName = accountName,
-                    dateOfBirth = dob,
-                    gender = gender,
-                    phoneNumber = phone,
-                    homeAddress = address,
-                    profilePhotoUri = photo,
-                    email = savedEmail,
-                )
-            } else {
-                val activeName = preferences[KEY_PROFILE_FULL_NAME].takeIf { !it.isNullOrBlank() } ?: sessionName
-                if (!activeName.isNullOrBlank()) {
-                    UserProfile(
-                        fullName = activeName,
-                        dateOfBirth = preferences[KEY_PROFILE_DOB].takeIf { !it.isNullOrBlank() } ?: "14 Aug 1954",
-                        gender = preferences[KEY_PROFILE_GENDER].takeIf { !it.isNullOrBlank() } ?: "Woman",
-                        phoneNumber = preferences[KEY_PROFILE_PHONE].takeIf { !it.isNullOrBlank() } ?: sessionPhone ?: "+1 (415) 555-0124",
-                        homeAddress = preferences[KEY_PROFILE_ADDRESS].takeIf { !it.isNullOrBlank() } ?: "24 Maple Avenue, San Francisco",
-                        profilePhotoUri = preferences[KEY_PROFILE_PHOTO_PATH].takeIf { !it.isNullOrBlank() },
-                        email = preferences[KEY_PROFILE_EMAIL].takeIf { !it.isNullOrBlank() } ?: email.ifBlank { "eleanor.williams@email.com" },
-                    )
-                } else {
-                    UserProfile(
-                        fullName = if (sessionName.isNullOrBlank()) "Eleanor Williams" else sessionName,
-                        phoneNumber = sessionPhone ?: "+1 (415) 555-0124",
-                        email = if (email.isNotBlank()) email else "eleanor.williams@email.com",
-                    )
-                }
-            }
+            UserProfile(
+                fullName = accountName,
+                dateOfBirth = preferences[stringPreferencesKey("user_${emailKey}_dob")].orEmpty(),
+                gender = preferences[stringPreferencesKey("user_${emailKey}_gender")].orEmpty(),
+                phoneNumber = preferences[stringPreferencesKey("user_${emailKey}_phone")].orEmpty(),
+                homeAddress = preferences[stringPreferencesKey("user_${emailKey}_address")].orEmpty(),
+                profilePhotoUri = preferences[stringPreferencesKey("user_${emailKey}_photo")].takeIf { !it.isNullOrBlank() },
+                email = savedEmail,
+                role = preferences[stringPreferencesKey("user_${emailKey}_role")].orEmpty().ifBlank { "PATIENT" },
+                patientCode = preferences[stringPreferencesKey("user_${emailKey}_code")].orEmpty(),
+                age = preferences[intPreferencesKey("user_${emailKey}_age")],
+                medicalConditions = preferences[stringPreferencesKey("user_${emailKey}_med_cond")].orEmpty(),
+                allergies = preferences[stringPreferencesKey("user_${emailKey}_allergies")].orEmpty(),
+                emergencyMedicalInfo = preferences[stringPreferencesKey("user_${emailKey}_emerg_med")].orEmpty(),
+                relationshipLabel = preferences[stringPreferencesKey("user_${emailKey}_rel")].orEmpty(),
+            )
         } catch (_: Exception) {
-            UserProfile(email = email)
+            UserProfile(email = cleanEmail)
         }
     }
 
@@ -288,9 +330,9 @@ class SessionManager private constructor(private val context: Context) {
     suspend fun loadUnreadCount(email: String): Int {
         val emailKey = email.trim().lowercase().replace("[^a-zA-Z0-9]".toRegex(), "_")
         return try {
-            context.dataStore.data.first()[intPreferencesKey("unread_count_${emailKey}")] ?: 3
+            context.dataStore.data.first()[intPreferencesKey("unread_count_${emailKey}")] ?: 0
         } catch (_: Exception) {
-            3
+            0
         }
     }
 }

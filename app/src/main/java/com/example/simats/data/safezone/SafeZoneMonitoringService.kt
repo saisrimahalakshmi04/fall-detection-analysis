@@ -224,6 +224,14 @@ class SafeZoneMonitoringService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startLocationMonitoring() {
+        val isCaregiver = com.example.simats.data.repository.SessionManager.getInstance()
+            ?.getSession()?.isCaregiver == true
+        if (isCaregiver) {
+            safeZoneRepository.setServiceRunning(false)
+            stopSelf()
+            return
+        }
+
         val fineGranted = ContextCompat.checkSelfPermission(
             this,
             android.Manifest.permission.ACCESS_FINE_LOCATION,
@@ -242,8 +250,10 @@ class SafeZoneMonitoringService : Service() {
         safeZoneRepository.setLocationPermission(true)
         safeZoneRepository.setServiceRunning(true)
 
-        // Start Foreground Service with ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        val notification = buildOngoingNotification()
+        val notification = buildOngoingNotification(
+            statusText = "Real-Time GPS & Safe Zone Active",
+            subText = "Updating patient location every 6 seconds",
+        )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -258,10 +268,27 @@ class SafeZoneMonitoringService : Service() {
             startForeground(ONGOING_NOTIFICATION_ID, notification)
         }
 
-        // Configure balanced battery-saving GPS requests (10s interval, min 5m displacement)
-        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10_000L)
-            .setMinUpdateIntervalMillis(5_000L)
-            .setMinUpdateDistanceMeters(5f)
+        try {
+            fusedLocationClient.getCurrentLocation(
+                Priority.PRIORITY_HIGH_ACCURACY,
+                com.google.android.gms.tasks.CancellationTokenSource().token,
+            ).addOnSuccessListener { loc ->
+                if (loc != null) {
+                    safeZoneRepository.onLocationUpdated(
+                        context = applicationContext,
+                        latitude = loc.latitude,
+                        longitude = loc.longitude,
+                        accuracyMeters = loc.accuracy,
+                    )
+                    updateOngoingNotification(loc.latitude, loc.longitude)
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Update every 5-8s reliably in foreground/background while active
+        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 6_000L)
+            .setMinUpdateIntervalMillis(4_000L)
+            .setMinUpdateDistanceMeters(0f)
             .build()
 
         try {

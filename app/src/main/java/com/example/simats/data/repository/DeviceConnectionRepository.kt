@@ -8,24 +8,34 @@ data class ConnectedDeviceItem(
 )
 
 data class NetworkDevicesData(
-    val categoryText: String = "DEVICES & SENSORS · DEMO",
-    val title: String = "Connected, protected",
-    val networkTitle: String = "Your safety network",
-    val lastSyncText: String = "Last synced today at 10:23 AM",
-    val onlineStatusText: String = "3 online",
-    val devicesTitle: String = "My devices",
-    val devicesList: List<ConnectedDeviceItem> = listOf(
-        ConnectedDeviceItem("1", "Eleanor’s watch", "Connected · Battery 86%"),
-        ConnectedDeviceItem("2", "Living room camera", "Wi-Fi · HD · Privacy mode on"),
-        ConnectedDeviceItem("3", "Hallway motion sensor", "Connected · Battery 62%"),
-    ),
-    val connectButtonText: String = "Connect a new device",
-    val guidanceText: String = "Keep Bluetooth and Wi-Fi on for continuous monitoring. Check device batteries regularly.",
-    val helpLinkText: String = "Compatible devices & setup help ->",
+    val categoryText: String = "DEVICES & CAMERAS",
+    val title: String = "Connected network",
+    val networkTitle: String = "Monitoring endpoints",
+    val lastSyncText: String = "Synced with server",
+    val onlineStatusText: String = "0 online",
+    val devicesTitle: String = "Configured cameras & endpoints",
+    val devicesList: List<ConnectedDeviceItem> = emptyList(),
+    val connectButtonText: String = "Add CCTV / Monitoring Device",
+    val guidanceText: String = "Connect a supported RTSP/Tapo CCTV camera in Live Monitoring for continuous fall monitoring.",
+    val helpLinkText: String = "Setup & troubleshooting guide ->",
 )
 
 class DeviceConnectionRepository {
     fun getNetworkDevicesData(): NetworkDevicesData {
-        return NetworkDevicesData()
+        val cameras = CctvRepository.camerasFlow.value
+        val items = cameras.map { cam ->
+            val online = cam.connectionStatus.equals("CONNECTED", ignoreCase = true)
+            ConnectedDeviceItem(
+                id = cam.id,
+                name = cam.cameraName,
+                detailsText = "${cam.roomName.ifBlank { "Home" }} · RTSP Camera",
+                statusText = if (online) "Online" else cam.connectionStatus.ifBlank { "Disconnected" },
+            )
+        }
+        val onlineCount = cameras.count { it.connectionStatus.equals("CONNECTED", ignoreCase = true) }
+        return NetworkDevicesData(
+            onlineStatusText = "$onlineCount online",
+            devicesList = items,
+        )
     }
 }

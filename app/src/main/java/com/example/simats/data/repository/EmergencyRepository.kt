@@ -64,10 +64,7 @@ class EmergencyRepository {
         val activeIncidentFlow: StateFlow<FallIncident?> = _activeIncidentFlow.asStateFlow()
 
         fun resolveActualPersonName(profile: UserProfile = ProfileRepository.getCurrentProfile()): String {
-            val isTemplate = profile.email.equals("eleanor.williams@email.com", ignoreCase = true)
-            val candidate = LoggedInUser.name.ifBlank {
-                if (isTemplate) "" else profile.fullName
-            }.trim()
+            val candidate = LoggedInUser.name.ifBlank { profile.fullName }.trim()
             return candidate.ifBlank { "User" }
         }
 

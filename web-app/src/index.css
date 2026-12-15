@@ -1,0 +1,169 @@
+@import "tailwindcss";
+
+@theme {
+  /* Safe Fall Clinical Palette */
+  --color-sf-blue: #2563EB;
+  --color-sf-blue-dark: #1D4ED8;
+  --color-sf-teal: #0D9488;
+  --color-sf-teal-dark: #0F766E;
+  --color-sf-navy: #0F2548;
+  --color-sf-navy-light: #173A6E;
+
+  --color-sf-bg-start: #EBF6FD;
+  --color-sf-bg-canvas: #F3F8FD;
+  --color-sf-bg-soft: #F8FBFF;
+  --color-sf-surface: #FFFFFF;
+  --color-sf-tag-bg: #EBF3FE;
+  --color-sf-border: #E2ECF6;
+  --color-sf-orbit: #D6E4F0;
+
+  --color-sf-ink: #1E293B;
+  --color-sf-ink-secondary: #64748B;
+  --color-sf-ink-muted: #94A3B8;
+
+  --color-sf-success: #15803D;
+  --color-sf-success-bg: #DCFCE7;
+  --color-sf-warning: #B45309;
+  --color-sf-warning-bg: #FEF3C7;
+  --color-sf-danger: #DC2626;
+  --color-sf-danger-bg: #FEE2E2;
+
+  --shadow-sf-card: 0 1px 3px 0 rgba(15, 37, 72, 0.04), 0 1px 2px -1px rgba(15, 37, 72, 0.03);
+  --shadow-sf-elevated: 0 10px 25px -5px rgba(15, 37, 72, 0.08), 0 4px 10px -4px rgba(15, 37, 72, 0.04);
+  --shadow-sf-modal: 0 24px 48px -12px rgba(15, 37, 72, 0.18);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    background-color: #F3F8FD;
+    color: #1E293B;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #F3F8FD;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
+  }
+}
+
+@keyframes sf-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sf-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sf-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sf-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sf-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-sf-fade-in {
+  animation: sf-fade-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sf-page {
+  animation: sf-page-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sf-scale-in {
+  animation: sf-scale-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sf-toast-in {
+  animation: sf-toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sf-drawer-in {
+  animation: sf-drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media print {
+  body {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+  }
+
+  .sf-no-print {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sf-fade-in,
+  .animate-sf-page,
+  .animate-sf-scale-in,
+  .animate-sf-toast-in,
+  .animate-sf-drawer-in,
+  .animate-ping,
+  .animate-pulse {
+    animation: none !important;
+  }
+}

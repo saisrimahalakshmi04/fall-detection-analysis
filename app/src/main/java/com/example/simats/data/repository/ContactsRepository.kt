@@ -1,19 +1,18 @@
 package com.example.simats.data.repository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 data class CareContact(
     val id: String,
@@ -25,6 +24,7 @@ data class CareContact(
     val fullPhone: String = "",
     val tagText: String = "Backup",
     val isPrimary: Boolean = false,
+    val shareLocation: Boolean = true,
 )
 
 data class SosAlertRecord(
@@ -74,14 +74,11 @@ data class ContactsData(
 class ContactsRepository(
     private val sessionManager: SessionManager? = SessionManager.getInstance(),
 ) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client get() = BackendConfig.httpClient
 
     companion object {
         const val SOS_COOLDOWN_MS = 30_000L
+        private const val CACHE_TTL_MS = 10_000L
 
         private val _contactsFlow = MutableStateFlow<List<CareContact>>(emptyList())
         val contactsFlow: StateFlow<List<CareContact>> = _contactsFlow.asStateFlow()
@@ -95,7 +92,14 @@ class ContactsRepository(
         @Volatile
         private var lastSosTriggerEpochMs: Long = 0L
 
+        @Volatile
         private var loadedUserEmail: String = ""
+
+        @Volatile
+        private var lastContactsFetchMs: Long = 0L
+
+        @Volatile
+        private var lastHistoryFetchMs: Long = 0L
 
         fun getCurrentContacts(): List<CareContact> = _contactsFlow.value
 
@@ -107,6 +111,8 @@ class ContactsRepository(
 
         fun clearInMemoryCache() {
             loadedUserEmail = ""
+            lastContactsFetchMs = 0L
+            lastHistoryFetchMs = 0L
             lastSosTriggerEpochMs = 0L
             _contactsFlow.value = emptyList()
             _sosHistoryFlow.value = emptyList()
@@ -130,14 +136,19 @@ class ContactsRepository(
         )
     }
 
-    suspend fun loadContacts(email: String): Result<List<CareContact>> {
+    suspend fun loadContacts(email: String, forceRefresh: Boolean = false): Result<List<CareContact>> = withContext(Dispatchers.IO) {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
-        if (userEmail.isBlank()) return Result.success(emptyList())
+        if (userEmail.isBlank()) return@withContext Result.success(emptyList())
 
-        if (!loadedUserEmail.equals(userEmail, ignoreCase = true)) {
+        val isSameUser = loadedUserEmail.equals(userEmail, ignoreCase = true)
+        if (!isSameUser) {
             _contactsFlow.value = emptyList()
             _sosHistoryFlow.value = emptyList()
+            lastContactsFetchMs = 0L
+            lastHistoryFetchMs = 0L
             loadedUserEmail = userEmail
+        } else if (!forceRefresh && (System.currentTimeMillis() - lastContactsFetchMs) < CACHE_TTL_MS) {
+            return@withContext Result.success(_contactsFlow.value)
         }
 
         // 1. Load local DataStore cache immediately for this account
@@ -153,88 +164,118 @@ class ContactsRepository(
         }
 
         // 2. Fetch authoritative list from PHP/MySQL backend
-        return withContext(Dispatchers.IO) {
-            val encodedEmail = try {
-                URLEncoder.encode(userEmail, "UTF-8")
-            } catch (_: Exception) {
-                userEmail
-            }
-            var lastError: String? = null
-            for (base in BackendConfig.getPreferredBaseUrls()) {
-                try {
-                    val req = Request.Builder()
-                        .url("$base/sos/contacts_fetch.php?email=$encodedEmail")
-                        .addHeader("ngrok-skip-browser-warning", "true")
-                        .get()
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val body = resp.body?.string().orEmpty()
-                            val obj = JSONObject(body)
-                            if (obj.optBoolean("success", false)) {
-                                BackendConfig.markUrlWorking(base)
-                                val arr = obj.optJSONArray("contacts") ?: JSONArray()
-                                val parsed = parseContactsJson(arr.toString())
-                                _contactsFlow.value = parsed
-                                persistContactsLocal(userEmail, parsed)
-                                return@withContext Result.success(parsed)
-                            } else {
-                                lastError = obj.optString("message", "Failed to load contacts.")
-                            }
-                        } else {
-                            lastError = "Server error (${resp.code})."
-                        }
-                    }
-                } catch (e: Exception) {
-                    BackendConfig.markUrlFailed(base)
-                    lastError = e.message ?: "Network error"
-                }
-            }
-            Result.failure(IllegalStateException(lastError ?: "Could not connect to server."))
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
+        val encodedEmail = try {
+            URLEncoder.encode(userEmail, "UTF-8")
+        } catch (_: Exception) {
+            userEmail
         }
+        val encActor = try {
+            URLEncoder.encode(actorEmail, "UTF-8")
+        } catch (_: Exception) {
+            actorEmail
+        }
+        val qs = if (encActor.isNotBlank()) "email=$encodedEmail&actor_email=$encActor" else "email=$encodedEmail"
+        var lastError: String? = null
+        for (base in BackendConfig.resolveBaseUrls()) {
+            try {
+                val req = Request.Builder()
+                    .url("$base/sos/contacts_fetch.php?$qs")
+                    .addHeader("ngrok-skip-browser-warning", "true")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val safe = BackendConfig.parseSafeJsonResponse(resp)
+                    val obj = safe.json
+                    if (obj != null && safe.isHttpSuccess) {
+                        if (obj.optBoolean("success", false)) {
+                            BackendConfig.markUrlWorking(base)
+                            val arr = obj.optJSONArray("contacts") ?: JSONArray()
+                            val parsed = parseContactsJson(arr.toString())
+                            _contactsFlow.value = parsed
+                            lastContactsFetchMs = System.currentTimeMillis()
+                            persistContactsLocal(userEmail, parsed)
+                            return@withContext Result.success(parsed)
+                        } else {
+                            BackendConfig.markUrlWorking(base)
+                            lastError = obj.optString("message", "Failed to load contacts.")
+                        }
+                    } else if (obj == null) {
+                        BackendConfig.markUrlFailed(base)
+                        lastError = safe.errorMessage
+                    } else {
+                        lastError = safe.errorMessage.ifBlank { "Server error (${resp.code})." }
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                BackendConfig.markUrlFailed(base, e)
+                lastError = e.message ?: "Network error"
+            }
+        }
+        Result.failure(IllegalStateException(lastError ?: "Could not connect to server."))
     }
 
-    suspend fun loadSosHistory(email: String): Result<List<SosAlertRecord>> {
+    suspend fun loadSosHistory(email: String, forceRefresh: Boolean = false): Result<List<SosAlertRecord>> = withContext(Dispatchers.IO) {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
-        if (userEmail.isBlank()) return Result.success(emptyList())
+        if (userEmail.isBlank()) return@withContext Result.success(emptyList())
 
-        return withContext(Dispatchers.IO) {
-            val encodedEmail = try {
-                URLEncoder.encode(userEmail, "UTF-8")
-            } catch (_: Exception) {
-                userEmail
-            }
-            var lastError: String? = null
-            for (base in BackendConfig.getPreferredBaseUrls()) {
-                try {
-                    val req = Request.Builder()
-                        .url("$base/sos/sos_history.php?email=$encodedEmail")
-                        .addHeader("ngrok-skip-browser-warning", "true")
-                        .get()
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val body = resp.body?.string().orEmpty()
-                            val obj = JSONObject(body)
-                            if (obj.optBoolean("success", false)) {
-                                BackendConfig.markUrlWorking(base)
-                                val arr = obj.optJSONArray("sos_history") ?: JSONArray()
-                                val parsed = parseSosHistoryJson(arr.toString())
-                                _sosHistoryFlow.value = parsed
-                                persistHistoryLocal(userEmail, parsed)
-                                return@withContext Result.success(parsed)
-                            } else {
-                                lastError = obj.optString("message", "Failed to load SOS history.")
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    BackendConfig.markUrlFailed(base)
-                    lastError = e.message ?: "Network error"
-                }
-            }
-            Result.failure(IllegalStateException(lastError ?: "Could not load SOS history."))
+        if (!forceRefresh && loadedUserEmail.equals(userEmail, ignoreCase = true) &&
+            (System.currentTimeMillis() - lastHistoryFetchMs) < CACHE_TTL_MS
+        ) {
+            return@withContext Result.success(_sosHistoryFlow.value)
         }
+
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
+        val encodedEmail = try {
+            URLEncoder.encode(userEmail, "UTF-8")
+        } catch (_: Exception) {
+            userEmail
+        }
+        val encActor = try {
+            URLEncoder.encode(actorEmail, "UTF-8")
+        } catch (_: Exception) {
+            actorEmail
+        }
+        val qs = if (encActor.isNotBlank()) "email=$encodedEmail&actor_email=$encActor" else "email=$encodedEmail"
+        var lastError: String? = null
+        for (base in BackendConfig.resolveBaseUrls()) {
+            try {
+                val req = Request.Builder()
+                    .url("$base/sos/sos_history.php?$qs")
+                    .addHeader("ngrok-skip-browser-warning", "true")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val safe = BackendConfig.parseSafeJsonResponse(resp)
+                    val obj = safe.json
+                    if (obj != null && safe.isHttpSuccess) {
+                        if (obj.optBoolean("success", false)) {
+                            BackendConfig.markUrlWorking(base)
+                            val arr = obj.optJSONArray("sos_history") ?: JSONArray()
+                            val parsed = parseSosHistoryJson(arr.toString())
+                            _sosHistoryFlow.value = parsed
+                            lastHistoryFetchMs = System.currentTimeMillis()
+                            persistHistoryLocal(userEmail, parsed)
+                            return@withContext Result.success(parsed)
+                        } else {
+                            BackendConfig.markUrlWorking(base)
+                            lastError = obj.optString("message", "Failed to load SOS history.")
+                        }
+                    } else if (obj == null) {
+                        BackendConfig.markUrlFailed(base)
+                        lastError = safe.errorMessage
+                    } else {
+                        lastError = safe.errorMessage
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                BackendConfig.markUrlFailed(base, e)
+                lastError = e.message ?: "Network error"
+            }
+        }
+        Result.failure(IllegalStateException(lastError ?: "Could not load SOS history."))
     }
 
     suspend fun addContact(
@@ -244,6 +285,7 @@ class ContactsRepository(
         phoneNumber: String,
         relationship: String,
         isPrimary: Boolean,
+        shareLocation: Boolean = true,
     ): Result<String> {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
         if (userEmail.isBlank()) return Result.failure(IllegalStateException("Please sign in first."))
@@ -255,13 +297,14 @@ class ContactsRepository(
             put("phone_number", phoneNumber.trim())
             put("relationship", relationship.trim())
             put("is_primary", if (isPrimary) 1 else 0)
+            put("share_location", if (shareLocation) 1 else 0)
         }
 
         val respResult = postJsonToEndpoint("/sos/contacts_add.php", payload)
         return respResult.fold(
             onSuccess = { obj ->
                 if (obj.optBoolean("success", false)) {
-                    loadContacts(userEmail)
+                    loadContacts(userEmail, forceRefresh = true)
                     Result.success(obj.optString("message", "Emergency contact saved."))
                 } else {
                     Result.failure(IllegalStateException(obj.optString("message", "Could not save contact.")))
@@ -279,6 +322,7 @@ class ContactsRepository(
         phoneNumber: String,
         relationship: String,
         isPrimary: Boolean,
+        shareLocation: Boolean = true,
     ): Result<String> {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
         if (userEmail.isBlank()) return Result.failure(IllegalStateException("Please sign in first."))
@@ -291,13 +335,14 @@ class ContactsRepository(
             put("phone_number", phoneNumber.trim())
             put("relationship", relationship.trim())
             put("is_primary", if (isPrimary) 1 else 0)
+            put("share_location", if (shareLocation) 1 else 0)
         }
 
         val respResult = postJsonToEndpoint("/sos/contacts_update.php", payload)
         return respResult.fold(
             onSuccess = { obj ->
                 if (obj.optBoolean("success", false)) {
-                    loadContacts(userEmail)
+                    loadContacts(userEmail, forceRefresh = true)
                     Result.success(obj.optString("message", "Emergency contact updated."))
                 } else {
                     Result.failure(IllegalStateException(obj.optString("message", "Could not update contact.")))
@@ -320,7 +365,7 @@ class ContactsRepository(
         return respResult.fold(
             onSuccess = { obj ->
                 if (obj.optBoolean("success", false)) {
-                    loadContacts(userEmail)
+                    loadContacts(userEmail, forceRefresh = true)
                     Result.success(obj.optString("message", "Emergency contact deleted."))
                 } else {
                     Result.failure(IllegalStateException(obj.optString("message", "Could not delete contact.")))
@@ -356,8 +401,10 @@ class ContactsRepository(
             )
         }
 
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
         val payload = JSONObject().apply {
             put("email", userEmail)
+            if (actorEmail.isNotBlank()) put("actor_email", actorEmail)
             put("user_name", userName.ifBlank { userEmail })
             put("message", message)
             if (location != null) {
@@ -402,7 +449,7 @@ class ContactsRepository(
 
                 if (status != "NO_CONTACTS" && status != "INVALID_REQUEST" && status != "COOLDOWN") {
                     lastSosTriggerEpochMs = System.currentTimeMillis()
-                    loadSosHistory(userEmail)
+                    loadSosHistory(userEmail, forceRefresh = true)
                 }
 
                 val dispatchResult = SosDispatchResult(
@@ -438,7 +485,7 @@ class ContactsRepository(
         return withContext(Dispatchers.IO) {
             val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             var lastError: String? = null
-            for (base in BackendConfig.getPreferredBaseUrls()) {
+            for (base in BackendConfig.resolveBaseUrls()) {
                 try {
                     val req = Request.Builder()
                         .url("$base$path")
@@ -446,16 +493,22 @@ class ContactsRepository(
                         .post(body)
                         .build()
                     client.newCall(req).execute().use { resp ->
-                        val raw = resp.body?.string().orEmpty()
-                        if (resp.isSuccessful && raw.isNotBlank()) {
+                        val safe = BackendConfig.parseSafeJsonResponse(resp)
+                        val obj = safe.json
+                        if (obj != null && safe.isHttpSuccess) {
                             BackendConfig.markUrlWorking(base)
-                            return@withContext Result.success(JSONObject(raw))
+                            return@withContext Result.success(obj)
+                        } else if (obj == null) {
+                            BackendConfig.markUrlFailed(base)
+                            lastError = safe.errorMessage
                         } else {
-                            lastError = "Server returned HTTP ${resp.code}"
+                            BackendConfig.markUrlWorking(base)
+                            lastError = safe.errorMessage.ifBlank { "Server returned HTTP ${resp.code}" }
                         }
                     }
                 } catch (e: Exception) {
-                    BackendConfig.markUrlFailed(base)
+                    if (e is CancellationException) throw e
+                    BackendConfig.markUrlFailed(base, e)
                     lastError = e.message ?: "Connection failed"
                 }
             }
@@ -477,6 +530,7 @@ class ContactsRepository(
                         put("full_phone", c.fullPhone)
                         put("relationship", c.relation)
                         put("is_primary", c.isPrimary)
+                        put("share_location", c.shareLocation)
                     }
                 )
             }
@@ -519,6 +573,7 @@ class ContactsRepository(
                 val num = obj.optString("phone_number")
                 val full = obj.optString("full_phone", "$cc $num").trim()
                 val isPrim = obj.optBoolean("is_primary", false)
+                val shareLoc = obj.optBoolean("share_location", true)
                 list.add(
                     CareContact(
                         id = obj.optString("id"),
@@ -530,6 +585,7 @@ class ContactsRepository(
                         fullPhone = full,
                         tagText = if (isPrim) "Primary" else "Backup",
                         isPrimary = isPrim,
+                        shareLocation = shareLoc,
                     )
                 )
             }

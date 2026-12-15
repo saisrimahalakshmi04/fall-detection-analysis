@@ -1,11 +1,17 @@
 package com.example.simats.ui.safezone
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
+import android.os.Build
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.simats.data.repository.CallTarget
+import com.example.simats.data.repository.CareLinkRepository
+import com.example.simats.data.repository.ContactsRepository
 import com.example.simats.data.repository.LocationHelper
 import com.example.simats.data.repository.ProfileRepository
 import com.example.simats.data.repository.SessionManager
@@ -76,33 +82,19 @@ class SafeZoneViewModel(
     private var searchJob: Job? = null
 
     // Map camera navigation events
-    private val _cameraMoveEvents = MutableSharedFlow<MapMoveEvent>(extraBufferCapacity = 1)
+    private val _cameraMoveEvents = MutableSharedFlow<MapMoveEvent>(extraBufferCapacity = 2)
     val cameraMoveEvents: SharedFlow<MapMoveEvent> = _cameraMoveEvents.asSharedFlow()
 
-    // Toggles for "All Enable Options"
-    private val _enableGoogleMaps = MutableStateFlow(true)
-    val enableGoogleMaps: StateFlow<Boolean> = _enableGoogleMaps.asStateFlow()
+    // Interactive map toggle
+    private val _enableInteractiveMap = MutableStateFlow(true)
+    val enableInteractiveMap: StateFlow<Boolean> = _enableInteractiveMap.asStateFlow()
 
-    // Map Controls: Map Type (Normal, Satellite, Hybrid, Terrain)
-    private val _mapType = MutableStateFlow(com.google.android.gms.maps.GoogleMap.MAP_TYPE_NORMAL)
-    val mapType: StateFlow<Int> = _mapType.asStateFlow()
-
-    // Map Load Status (Requirement 7)
-    private val _mapLoadStatus = MutableStateFlow("MAP: LOADING")
+    // Map Status
+    private val _mapLoadStatus = MutableStateFlow("MAP: CONNECTED")
     val mapLoadStatus: StateFlow<String> = _mapLoadStatus.asStateFlow()
 
-    private val _mapLoadError = MutableStateFlow<String?>(null)
-    val mapLoadError: StateFlow<String?> = _mapLoadError.asStateFlow()
-
-    private val _retryMapCount = MutableStateFlow(0)
-    val retryMapCount: StateFlow<Int> = _retryMapCount.asStateFlow()
-
-    // API Diagnostics
-    private val _apiDiagnosticMessage = MutableStateFlow<String?>(null)
-    val apiDiagnosticMessage: StateFlow<String?> = _apiDiagnosticMessage.asStateFlow()
-
-    private val _isTestingApi = MutableStateFlow(false)
-    val isTestingApi: StateFlow<Boolean> = _isTestingApi.asStateFlow()
+    private val _permissionDeniedOnce = MutableStateFlow(false)
+    val permissionDeniedOnce: StateFlow<Boolean> = _permissionDeniedOnce.asStateFlow()
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
@@ -113,30 +105,85 @@ class SafeZoneViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private var hasCenteredRemoteOnce = false
+
+    fun isCaregiverAccount(): Boolean = sessionManager?.getSession()?.isCaregiver == true
+
+    fun resolvePatientDisplayName(): String {
+        val session = sessionManager?.getSession()
+        return if (session?.isCaregiver == true) {
+            val selected = CareLinkRepository.selectedPatientFlow.value
+            selected?.fullname?.ifBlank { session.linkedPatientName }
+                ?: session.linkedPatientName.ifBlank { "Linked Patient" }
+        } else {
+            session?.userName?.ifBlank { ProfileRepository.getCurrentProfile().fullName }
+                ?.ifBlank { "Your Account" }
+                ?: "Your Account"
+        }
+    }
+
+    fun resolveCallTarget(): CallTarget? {
+        val session = sessionManager?.getSession()
+        val contacts = ContactsRepository.getCurrentContacts()
+        val primary = contacts.firstOrNull { it.isPrimary } ?: contacts.firstOrNull()
+        val patientPhone = CareLinkRepository.selectedPatientFlow.value?.phone
+            ?.takeIf { it.isNotBlank() }
+            ?: ProfileRepository.getCurrentProfile().phoneNumber.trim()
+        val patientName = resolvePatientDisplayName().substringBefore(" ")
+
+        return when {
+            isCaregiverAccount() && patientPhone.isNotBlank() -> CallTarget(
+                label = "Call $patientName",
+                phoneNumber = patientPhone.replace(Regex("[^+0-9]"), ""),
+            )
+            primary != null && primary.phoneNumber.isNotBlank() -> CallTarget(
+                label = "Call ${primary.name}",
+                phoneNumber = "${primary.countryCode}${primary.phoneNumber}".replace(Regex("\\s+"), ""),
+            )
+            patientPhone.isNotBlank() -> CallTarget(
+                label = "Call $patientName",
+                phoneNumber = patientPhone.replace(Regex("[^+0-9]"), ""),
+            )
+            else -> null
+        }
+    }
+
+    private fun resolveTargetEmail(): String {
+        val sessionEmail = sessionManager?.getSession()?.effectivePatientEmail.orEmpty().trim()
+        return sessionEmail.ifBlank { ProfileRepository.getCurrentProfile().email.trim() }
+    }
+
     init {
         viewModelScope.launch {
-            val email = ProfileRepository.getCurrentProfile().email
-            repository.loadSafeZoneData(email)
-            val current = SafeZoneRepository.getCurrentConfig()
-            if (current != null) {
-                _editorZoneName.value = current.name
-                _editorLatitude.value = current.latitude
-                _editorLongitude.value = current.longitude
-                _editorRadiusMeters.value = current.radiusMeters
-                _editorPlaceDetails.value = DetailedPlaceInfo(
-                    placeName = current.placeName,
-                    street = current.street,
-                    area = current.area,
-                    city = current.city,
-                    district = current.district,
-                    state = current.state,
-                    country = current.country,
-                    pinCode = current.pinCode,
-                    latitude = current.latitude,
-                    longitude = current.longitude,
-                    formattedAddress = current.formattedAddress,
-                )
+            val email = resolveTargetEmail()
+            if (email.isNotBlank()) {
+                ContactsRepository(sessionManager).loadContacts(email)
             }
+            repository.loadSafeZoneData(email)
+            syncEditorFromConfig()
+        }
+    }
+
+    private fun syncEditorFromConfig() {
+        val current = SafeZoneRepository.getCurrentConfig() ?: return
+        if (_editorLatitude.value == null || _editorLongitude.value == null) {
+            _editorZoneName.value = current.name
+            _editorLatitude.value = current.latitude
+            _editorLongitude.value = current.longitude
+            _editorRadiusMeters.value = current.radiusMeters
+            _editorPlaceDetails.value = DetailedPlaceInfo(
+                placeName = current.placeName,
+                street = current.street,
+                area = current.area,
+                city = current.city,
+                district = current.district,
+                state = current.state,
+                country = current.country,
+                pinCode = current.pinCode,
+                latitude = current.latitude,
+                longitude = current.longitude,
+                formattedAddress = current.formattedAddress,
+            )
         }
     }
 
@@ -177,7 +224,7 @@ class SafeZoneViewModel(
         }
 
         searchJob = viewModelScope.launch {
-            delay(350) // debounce
+            delay(350)
             _isSearching.value = true
             try {
                 val service = SafeZonePlaceService(context)
@@ -207,19 +254,54 @@ class SafeZoneViewModel(
         _searchResults.value = emptyList()
     }
 
+    fun recenterOnLivePatientOrCenter(context: Context) {
+        val state = dashboardState.value
+        val patLat = state.currentLatitude
+        val patLng = state.currentLongitude
+        if (patLat != null && patLng != null) {
+            _cameraMoveEvents.tryEmit(MapMoveEvent(patLat, patLng, 16.5f))
+            if (!isCaregiverAccount()) {
+                repository.onLocationUpdated(context, patLat, patLng, state.accuracyMeters)
+            }
+            return
+        }
+        val cfgLat = _editorLatitude.value ?: configState.value?.latitude
+        val cfgLng = _editorLongitude.value ?: configState.value?.longitude
+        if (cfgLat != null && cfgLng != null) {
+            _cameraMoveEvents.tryEmit(MapMoveEvent(cfgLat, cfgLng, 16.0f))
+            return
+        }
+        if (!isCaregiverAccount()) {
+            useCurrentLocation(context)
+        } else {
+            _errorMessage.value = "Waiting for patient device to send GPS coordinates."
+        }
+    }
+
     fun useCurrentLocation(context: Context) {
-        if (!LocationHelper.hasLocationPermission(context)) {
-            _errorMessage.value = "Location permission is required. Tap 'Enable Location Permission' to grant."
+        if (isCaregiverAccount()) {
+            val state = dashboardState.value
+            val patLat = state.currentLatitude
+            val patLng = state.currentLongitude
+            if (patLat != null && patLng != null) {
+                setCenterCoordinates(context, patLat, patLng, triggerCameraMove = true)
+                _message.value = "Safe Zone center set to patient's latest GPS position."
+            } else {
+                _errorMessage.value = "Patient GPS coordinates not received yet. Search an address or tap the map."
+            }
             return
         }
 
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val gpsOn = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
-            lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+        if (!LocationHelper.hasLocationPermission(context)) {
+            _errorMessage.value = "Location permission is required. Tap 'Allow Location' to grant."
+            return
+        }
+
+        val gpsOn = LocationHelper.isGpsEnabled(context)
         repository.setGpsEnabled(gpsOn)
 
         if (!gpsOn) {
-            _errorMessage.value = "GPS is turned off on your device. Tap 'Enable GPS' to turn it on."
+            _errorMessage.value = "GPS is turned off on your phone. Tap 'Turn On GPS' to enable."
             return
         }
 
@@ -238,14 +320,14 @@ class SafeZoneViewModel(
                             setCenterCoordinates(context, best.latitude, best.longitude, triggerCameraMove = true)
                             _message.value = "Center set to last known GPS position."
                         } else {
-                            _errorMessage.value = "Waiting for live GPS fix. Please ensure you are in an open area."
+                            _errorMessage.value = "Waiting for live GPS fix. Ensure you have a clear GPS signal."
                         }
                     }
                 }
                 .addOnFailureListener {
                     _errorMessage.value = "GPS location error: ${it.message ?: "Unknown error"}"
                 }
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             _errorMessage.value = "Location permission denied."
         }
     }
@@ -254,13 +336,13 @@ class SafeZoneViewModel(
         val lat = _editorLatitude.value
         val lng = _editorLongitude.value
         if (lat == null || lng == null) {
-            _errorMessage.value = "Please select or set a center location for your Safe Zone on the map."
+            _errorMessage.value = "Tap on the map, search an address, or use GPS to set a Safe Zone center."
             return
         }
 
         viewModelScope.launch {
             _isSaving.value = true
-            val email = ProfileRepository.getCurrentProfile().email
+            val email = resolveTargetEmail()
             val details = _editorPlaceDetails.value
             val newConfig = SafeZoneConfig(
                 id = "primary_safe_zone",
@@ -282,27 +364,34 @@ class SafeZoneViewModel(
             )
             repository.saveSafeZoneConfig(email, newConfig)
 
-            // Auto-start monitoring service if location permission is granted
-            if (LocationHelper.hasLocationPermission(context)) {
+            val isCaregiver = isCaregiverAccount()
+            if (!isCaregiver && LocationHelper.hasLocationPermission(context)) {
                 SafeZoneMonitoringService.startService(context)
             }
 
             _isSaving.value = false
-            _message.value = "✓ Safe Zone saved and boundary monitoring activated!"
+            _message.value = if (isCaregiver) {
+                "Safe Zone updated and synced to linked patient's monitoring profile."
+            } else {
+                "Safe Zone saved and continuous boundary monitoring activated."
+            }
             _errorMessage.value = null
         }
     }
 
     fun toggleMonitoring(context: Context, isEnabled: Boolean) {
         viewModelScope.launch {
-            val email = ProfileRepository.getCurrentProfile().email
+            val email = resolveTargetEmail()
+            val isCaregiver = isCaregiverAccount()
             repository.toggleSafeZoneEnabled(email, isEnabled)
-            if (isEnabled) {
+            if (isCaregiver) {
+                _message.value = if (isEnabled) "Safe Zone monitoring enabled remotely." else "Safe Zone monitoring paused remotely."
+            } else if (isEnabled) {
                 if (LocationHelper.hasLocationPermission(context)) {
                     SafeZoneMonitoringService.startService(context)
                     _message.value = "Safe Zone monitoring resumed."
                 } else {
-                    _errorMessage.value = "Please grant location permission to start monitoring."
+                    _errorMessage.value = "Grant location permission to start continuous monitoring."
                 }
             } else {
                 SafeZoneMonitoringService.stopService(context)
@@ -311,8 +400,8 @@ class SafeZoneViewModel(
         }
     }
 
-    fun toggleGoogleMaps(isEnabled: Boolean) {
-        _enableGoogleMaps.value = isEnabled
+    fun toggleInteractiveMap(isEnabled: Boolean) {
+        _enableInteractiveMap.value = isEnabled
     }
 
     fun toggleLocationUpdates(isEnabled: Boolean) {
@@ -328,22 +417,33 @@ class SafeZoneViewModel(
     }
 
     fun openGpsSettings(context: Context) {
-        try {
-            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        } catch (_: Exception) {}
+        LocationHelper.openLocationSettings(context)
     }
 
     fun deleteSafeZone(context: Context) {
         viewModelScope.launch {
-            val email = ProfileRepository.getCurrentProfile().email
+            val email = resolveTargetEmail()
             repository.deleteSafeZone(email)
-            SafeZoneMonitoringService.stopService(context)
+            if (!isCaregiverAccount()) {
+                SafeZoneMonitoringService.stopService(context)
+            }
             _editorLatitude.value = null
             _editorLongitude.value = null
             _editorPlaceDetails.value = DetailedPlaceInfo()
             _message.value = "Safe Zone deleted."
+        }
+    }
+
+    fun onPermissionDialogResult(context: Context, granted: Boolean) {
+        if (!granted) {
+            _permissionDeniedOnce.value = true
+        } else {
+            _permissionDeniedOnce.value = false
+        }
+        checkDeviceServices(context)
+        if (granted && !isCaregiverAccount()) {
+            SafeZoneMonitoringService.startService(context)
+            useCurrentLocation(context)
         }
     }
 
@@ -355,67 +455,51 @@ class SafeZoneViewModel(
         _errorMessage.value = null
     }
 
-    fun setMapType(type: Int) {
-        _mapType.value = type
-    }
-
-    fun onMapLoaded() {
-        _mapLoadStatus.value = "MAP: CONNECTED"
-        _mapLoadError.value = null
-        repository.setMapStatus(true, "CONNECTED")
-    }
-
-    fun onMapLoadFailed(error: String) {
-        _mapLoadStatus.value = "MAP: ERROR"
-        _mapLoadError.value = error
-        repository.setMapStatus(false, error)
-    }
-
-    fun retryMap() {
-        _mapLoadStatus.value = "MAP: LOADING"
-        _mapLoadError.value = null
-        _retryMapCount.value += 1
-    }
-
-    fun testGoogleMapsApi(context: Context, key: String) {
-        viewModelScope.launch {
-            _isTestingApi.value = true
-            val service = SafeZonePlaceService(context)
-            val (isActive, msg) = service.checkGoogleMapsApiActivation(key)
-            _apiDiagnosticMessage.value = msg
-            _isTestingApi.value = false
-        }
-    }
-
-    fun clearApiDiagnostic() {
-        _apiDiagnosticMessage.value = null
-    }
-
     fun checkDeviceServices(context: Context) {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val gpsOn = lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
-            lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+        val gpsOn = LocationHelper.isGpsEnabled(context)
         repository.setGpsEnabled(gpsOn)
 
         val hasPerm = LocationHelper.hasLocationPermission(context)
         repository.setLocationPermission(hasPerm)
 
-        val bgPerm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        } else {
-            hasPerm
-        }
+        val bgPerm = LocationHelper.hasBackgroundLocationPermission(context)
         repository.setBackgroundLocationGranted(bgPerm)
+
+        val notifPerm = LocationHelper.hasNotificationPermission(context)
+        repository.setHasNotificationPermission(notifPerm)
+
+        if (!isCaregiverAccount() && hasPerm && gpsOn && configState.value?.isEnabled == true) {
+            SafeZoneMonitoringService.startService(context)
+        }
     }
 
     fun refresh(context: Context) {
         viewModelScope.launch {
-            val email = ProfileRepository.getCurrentProfile().email
-            repository.loadSafeZoneData(email)
+            val email = resolveTargetEmail()
+            if (email.isNotBlank()) {
+                ContactsRepository(sessionManager).loadContacts(email)
+                repository.loadSafeZoneData(email, forceRefresh = true)
+                syncEditorFromConfig()
+            }
             checkDeviceServices(context)
+
+            val st = dashboardState.value
+            val pLat = st.currentLatitude
+            val pLng = st.currentLongitude
+            if (isCaregiverAccount() && pLat != null && pLng != null) {
+                if (st.currentPlace.city == "Not available" || st.currentPlace.pinCode == "Not available") {
+                    try {
+                        val detailed = SafeZonePlaceService(context).getDetailedAddress(pLat, pLng)
+                        if (detailed.isValid) {
+                            repository.onRemotePlaceResolved(detailed)
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (!hasCenteredRemoteOnce) {
+                    hasCenteredRemoteOnce = true
+                    _cameraMoveEvents.tryEmit(MapMoveEvent(pLat, pLng, 16.5f))
+                }
+            }
         }
     }
 }

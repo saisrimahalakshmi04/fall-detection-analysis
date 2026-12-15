@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -304,6 +305,112 @@ fun ProfileSetupScreen(
                         },
                     )
                 }
+
+                if (uiState.role.equals("CAREGIVER", ignoreCase = true)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Relationship to patient",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.relationshipLabel,
+                            onValueChange = viewModel::onRelationshipLabelChanged,
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Blood group (e.g. O+, A-, AB+)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.bloodGroup,
+                            onValueChange = viewModel::onBloodGroupChanged,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Medical conditions (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.medicalConditions,
+                            onValueChange = viewModel::onMedicalConditionsChanged,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Allergies (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.allergies,
+                            onValueChange = viewModel::onAllergiesChanged,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Previous medical history (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.medicalHistory,
+                            onValueChange = viewModel::onMedicalHistoryChanged,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Special precautions (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.medicalPrecautions,
+                            onValueChange = viewModel::onMedicalPrecautionsChanged,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Emergency medicines (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.emergencyMedicines,
+                            onValueChange = viewModel::onEmergencyMedicinesChanged,
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Emergency medical instructions (optional)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        CustomInputField(
+                            value = uiState.emergencyMedicalInfo,
+                            onValueChange = viewModel::onEmergencyMedicalInfoChanged,
+                        )
+                    }
+                }
             }
 
             // Privacy Assurance Banner
@@ -476,6 +583,7 @@ private fun CustomInputField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    textStyle = TextStyle(fontSize = 14.sp, color = TextPrimary),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

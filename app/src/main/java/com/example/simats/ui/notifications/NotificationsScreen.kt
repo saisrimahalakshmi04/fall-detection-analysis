@@ -35,7 +35,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.simats.data.repository.NotificationFilter
+import com.example.simats.data.repository.NotificationPriority
 import com.example.simats.data.repository.NotificationTagType
+import com.example.simats.ui.components.ClinicalBottomNavBar
 import com.example.simats.ui.components.BarChartIcon
 import com.example.simats.ui.components.BellIcon
 import com.example.simats.ui.components.ClockHistoryIcon
@@ -64,6 +66,8 @@ fun NotificationsScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateHome: () -> Unit = {},
     onBottomTabSelected: (DashboardTab) -> Unit = { if (it == DashboardTab.HOME) onNavigateHome() },
+    showBottomBar: Boolean = true,
+    isCaregiverMode: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val data = uiState.notificationsData
@@ -110,7 +114,7 @@ fun NotificationsScreen(
                 )
 
                 Text(
-                    text = data.categoryText,
+                    text = if (isCaregiverMode) "CAREGIVER ALERTS · PRIORITY INBOX" else data.categoryText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextTeal,
@@ -123,8 +127,8 @@ fun NotificationsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = data.title,
-                        fontSize = 28.sp,
+                        text = if (isCaregiverMode) "Alerts & Notifications" else data.title,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         modifier = Modifier.padding(top = 4.dp),
@@ -300,25 +304,32 @@ fun NotificationsScreen(
                                         color = TextSecondary,
                                     )
 
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = when (item.tagType) {
-                                            NotificationTagType.EMERGENCY, NotificationTagType.DELIVERED -> Color(0xFFFFE4E6)
-                                            NotificationTagType.NEW_REPORT -> Color(0xFFEDF5FF)
-                                            NotificationTagType.SAFE -> Color(0xFFDCFCE7)
-                                        },
-                                    ) {
-                                        Text(
-                                            text = "● ${item.tagText}",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = when (item.tagType) {
-                                                NotificationTagType.EMERGENCY, NotificationTagType.DELIVERED -> Color(0xFFE11D48)
-                                                NotificationTagType.NEW_REPORT -> PrimaryBlue
-                                                NotificationTagType.SAFE -> PulseTeal
-                                            },
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        val (prioBg, prioFg, prioLabel) = when (item.priority) {
+                                            NotificationPriority.CRITICAL -> Triple(Color(0xFFFEE2E2), Color(0xFFDC2626), "CRITICAL")
+                                            NotificationPriority.WARNING -> Triple(Color(0xFFFEF3C7), Color(0xFFD97706), "WARNING")
+                                            NotificationPriority.NORMAL -> Triple(Color(0xFFDCFCE7), PulseTeal, "NORMAL")
+                                        }
+                                        Surface(shape = CircleShape, color = prioBg) {
+                                            Text(
+                                                text = "● $prioLabel",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = prioFg,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                        if (item.category.isNotBlank() && item.category != "GENERAL") {
+                                            Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFF1F5F9)) {
+                                                Text(
+                                                    text = item.category.replace("_", " "),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = TextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -340,15 +351,16 @@ fun NotificationsScreen(
             )
         }
 
-        // Bottom Navigation Bar
-        DashboardBottomNavBar(
-            selectedTab = DashboardTab.ALERTS,
-            onTabSelected = { tab ->
-                viewModel.onTabSelected(tab)
-                onBottomTabSelected(tab)
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        if (showBottomBar) {
+            ClinicalBottomNavBar(
+                selectedTab = DashboardTab.NOTIFICATIONS,
+                onTabSelected = { tab ->
+                    viewModel.onTabSelected(tab)
+                    onBottomTabSelected(tab)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 

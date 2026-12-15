@@ -1,12 +1,12 @@
 package com.example.simats.data.repository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -61,16 +61,23 @@ data class FallHistoryData(
 class HistoryRepository(
     private val sessionManager: SessionManager? = SessionManager.getInstance(),
 ) {
-    private val client = OkHttpClient.Builder().cache(null).build()
+    private val client get() = BackendConfig.uncachedHttpClient
 
     companion object {
+        private const val CACHE_TTL_MS = 10_000L
+
         private val _eventsFlow = MutableStateFlow<List<TimelineEvent>>(emptyList())
         val eventsFlow: StateFlow<List<TimelineEvent>> = _eventsFlow.asStateFlow()
 
+        @Volatile
         private var loadedUserEmail: String = ""
+
+        @Volatile
+        private var lastFetchedAtMs: Long = 0L
 
         fun clearInMemoryCache() {
             loadedUserEmail = ""
+            lastFetchedAtMs = 0L
             _eventsFlow.value = emptyList()
         }
 
@@ -111,13 +118,17 @@ class HistoryRepository(
         )
     }
 
-    suspend fun loadHistory(email: String) {
+    suspend fun loadHistory(email: String, forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }.trim()
-        if (userEmail.isBlank()) return
+        if (userEmail.isBlank()) return@withContext
 
-        if (!loadedUserEmail.equals(userEmail, ignoreCase = true)) {
+        val isSameUser = loadedUserEmail.equals(userEmail, ignoreCase = true)
+        if (!isSameUser) {
             _eventsFlow.value = emptyList()
+            lastFetchedAtMs = 0L
             loadedUserEmail = userEmail
+        } else if (!forceRefresh && (System.currentTimeMillis() - lastFetchedAtMs) < CACHE_TTL_MS) {
+            return@withContext
         }
 
         if (sessionManager != null) {
@@ -434,25 +445,28 @@ class HistoryRepository(
     }
 
     private suspend fun fetchFromBackend(email: String) {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
         withContext(Dispatchers.IO) {
             val encoded = try { URLEncoder.encode(email, "UTF-8") } catch (_: Exception) { email }
+            val encActor = try { URLEncoder.encode(actorEmail, "UTF-8") } catch (_: Exception) { actorEmail }
+            val qs = if (encActor.isNotBlank()) "email=$encoded&actor_email=$encActor" else "email=$encoded"
             val localByIncident = _eventsFlow.value
                 .filter { it.incidentId.isNotBlank() }
                 .associateBy { it.incidentId }
 
-            for (base in BackendConfig.getPreferredBaseUrls()) {
+            for (base in BackendConfig.resolveBaseUrls()) {
                 try {
                     val req = Request.Builder()
-                        .url("$base/fall/fall_history.php?email=$encoded")
+                        .url("$base/fall/fall_history.php?$qs")
                         .addHeader("ngrok-skip-browser-warning", "true")
                         .addHeader("Cache-Control", "no-cache")
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
+                        val safe = BackendConfig.parseSafeJsonResponse(resp)
+                        val obj = safe.json
+                        if (obj != null && safe.isHttpSuccess) {
                             BackendConfig.markUrlWorking(base)
-                            val body = resp.body?.string().orEmpty()
-                            val obj = JSONObject(body)
                             if (obj.optBoolean("success", false)) {
                                 val records = obj.optJSONArray("records") ?: JSONArray()
                                 val list = mutableListOf<TimelineEvent>()
@@ -509,25 +523,31 @@ class HistoryRepository(
                                     )
                                 }
                                 _eventsFlow.value = list
+                                lastFetchedAtMs = System.currentTimeMillis()
                                 persist(email, list)
                                 return@withContext
                             }
+                            lastFetchedAtMs = System.currentTimeMillis()
+                            return@withContext
                         } else {
                             BackendConfig.markUrlFailed(base)
                         }
                     }
                 } catch (e: Exception) {
-                    BackendConfig.markUrlFailed(base)
+                    if (e is CancellationException) throw e
+                    BackendConfig.markUrlFailed(base, e)
                 }
             }
         }
     }
 
     private suspend fun postActionToBackend(email: String, action: String, event: TimelineEvent) {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
         withContext(Dispatchers.IO) {
             try {
                 val json = JSONObject().apply {
                     put("email", email)
+                    if (actorEmail.isNotBlank()) put("actor_email", actorEmail)
                     put("action", action)
                     put("id", event.id)
                     put("incident_id", event.incidentId)
@@ -547,11 +567,17 @@ class HistoryRepository(
                     put("is_red_dot", if (event.isRedDot) 1 else 0)
                 }
                 postRawJson(json)
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
         }
     }
 
     private fun postRawJson(json: JSONObject) {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
+        if (actorEmail.isNotBlank() && !json.has("actor_email")) {
+            try { json.put("actor_email", actorEmail) } catch (_: Exception) {}
+        }
         val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         for (base in BackendConfig.getPreferredBaseUrls()) {
             try {
@@ -568,8 +594,9 @@ class HistoryRepository(
                         BackendConfig.markUrlFailed(base)
                     }
                 }
-            } catch (_: Exception) {
-                BackendConfig.markUrlFailed(base)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                BackendConfig.markUrlFailed(base, e)
             }
         }
     }

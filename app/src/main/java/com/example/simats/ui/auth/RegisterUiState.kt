@@ -1,4 +1,3 @@
-
 package com.example.simats.ui.auth
 
 data class RegisterUiState(
@@ -7,9 +6,10 @@ data class RegisterUiState(
     val email: String = "",
     val phone: String = "",
     val password: String = "",
+    val patientIdentifier: String = "",
+    val relationship: String = "Family Caregiver",
     val isPasswordVisible: Boolean = false,
     val isTermsAgreed: Boolean = false,
-    val passwordValidationText: String = "Enter a strong password",
     val privacyBannerText: String = "Your health information stays private and is only shared with people you approve.",
     val isRegistered: Boolean = false,
     val isLoading: Boolean = false,

@@ -1,13 +1,13 @@
 package com.example.simats.data.repository
 
 import com.example.simats.ui.auth.LoggedInUser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -16,34 +16,50 @@ import java.util.Date
 import java.util.Locale
 
 data class HealthSummary(
-    val userName: String = LoggedInUser.name.ifBlank { "Eleanor" },
+    val userName: String = LoggedInUser.name.ifBlank { "User" },
     val dateText: String = "",
     val safetyStatus: String = "Safe",
     val safetyHeadline: String = "All is well at home.",
-    val safetySubtext: String = "Monitoring is active. Your care circle is connected and ready.",
-    val onlineDevicesText: String = "3 devices online · Last check 10:20 AM",
+    val safetySubtext: String = "No vital readings recorded yet.",
+    val onlineDevicesText: String = "Monitoring ready",
     val isMonitoringActive: Boolean = true,
-    val connectedDevice: String = "Smart Watch Series 9",
-    val heartRate: String = "72",
+    val connectedDevice: String = "Not connected",
+    val heartRate: String = "",
     val heartRateUnit: String = "bpm",
-    val heartRateStatus: String = "Within your usual range",
-    val heartRateTime: String = "Just now",
-    val bloodOxygen: String = "98",
+    val heartRateStatus: String = "Unavailable",
+    val heartRateTime: String = "",
+    val bloodOxygen: String = "",
     val bloodOxygenUnit: String = "%",
-    val bloodOxygenStatus: String = "Updated 1 min ago",
+    val bloodOxygenStatus: String = "Unavailable",
+    val bpSystolic: String = "",
+    val bpDiastolic: String = "",
+    val temperature: String = "",
+    val vitalsSource: String = "NONE",
+    val hasRealVitals: Boolean = false,
     val medicationTitle: String = "Your next medication",
-    val medicationSubtitle: String = "Vitamin D · 1 tablet with lunch",
-    val medicationTime: String = "12:00 PM",
+    val medicationSubtitle: String = "No medications scheduled",
+    val medicationTime: String = "",
     val medicationIsTaken: Boolean = false,
-    val unreadNotificationsCount: Int = 3,
-)
+    val unreadNotificationsCount: Int = 0,
+) {
+    val bpFormatted: String
+        get() = if (bpSystolic.isNotBlank() && bpDiastolic.isNotBlank()) "$bpSystolic/$bpDiastolic" else "Unavailable"
+}
 
 class DashboardRepository(
     private val sessionManager: SessionManager? = SessionManager.getInstance()
 ) {
-    private val client = OkHttpClient()
+    private val client get() = BackendConfig.httpClient
 
     companion object {
+        private const val CACHE_TTL_MS = 10_000L
+
+        @Volatile
+        private var loadedUserEmail: String = ""
+
+        @Volatile
+        private var lastFetchedAtMs: Long = 0L
+
         private fun getCurrentDateFormatted(): String {
             return try {
                 val pattern = "EEEE, d MMMM".replace("j", "h").replace("J", "H")
@@ -66,11 +82,16 @@ class DashboardRepository(
             currentSummary = summary
             _healthSummaryFlow.value = summary
         }
+
+        fun clearInMemoryCache() {
+            loadedUserEmail = ""
+            lastFetchedAtMs = 0L
+        }
     }
 
     fun getHealthSummary(): HealthSummary {
         val dynamicName = LoggedInUser.name.ifBlank {
-            ProfileRepository.getCurrentProfile().fullName.ifBlank { "Eleanor" }
+            ProfileRepository.getCurrentProfile().fullName.ifBlank { "User" }
         }
         val updated = currentSummary.copy(
             userName = dynamicName,
@@ -80,10 +101,15 @@ class DashboardRepository(
         return updated
     }
 
-    suspend fun loadSavedVitals(email: String): Boolean {
+    suspend fun loadSavedVitals(email: String, forceRefresh: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val userEmail = email.ifBlank { ProfileRepository.getCurrentProfile().email }
+        val isSameUser = loadedUserEmail.equals(userEmail, ignoreCase = true)
+        if (!forceRefresh && isSameUser && userEmail.isNotBlank() && (System.currentTimeMillis() - lastFetchedAtMs) < CACHE_TTL_MS) {
+            return@withContext true
+        }
+        loadedUserEmail = userEmail
         val dynamicName = LoggedInUser.name.ifBlank {
-            ProfileRepository.getCurrentProfile().fullName.ifBlank { "Eleanor" }
+            ProfileRepository.getCurrentProfile().fullName.ifBlank { "User" }
         }
 
         // 1. Load from local DataStore
@@ -117,7 +143,7 @@ class DashboardRepository(
         }
 
         // 2. Fetch from backend asynchronously
-        return if (userEmail.isNotBlank()) {
+        if (userEmail.isNotBlank()) {
             fetchVitalsFromBackend(userEmail)
         } else {
             true
@@ -245,10 +271,12 @@ class DashboardRepository(
         }
 
         if (email.isNotBlank()) {
+            val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
             withContext(Dispatchers.IO) {
                 try {
                     val json = JSONObject().apply {
                         put("email", email)
+                        if (actorEmail.isNotBlank()) put("actor_email", actorEmail)
                         put("safety_status", summary.safetyStatus)
                         put("safety_headline", summary.safetyHeadline)
                         put("safety_subtext", summary.safetySubtext)
@@ -259,10 +287,14 @@ class DashboardRepository(
                         put("heart_rate_time", summary.heartRateTime)
                         put("blood_oxygen", summary.bloodOxygen)
                         put("blood_oxygen_status", summary.bloodOxygenStatus)
+                        if (summary.bpSystolic.isNotBlank()) put("bp_systolic", summary.bpSystolic)
+                        if (summary.bpDiastolic.isNotBlank()) put("bp_diastolic", summary.bpDiastolic)
+                        if (summary.temperature.isNotBlank()) put("temperature", summary.temperature)
+                        if (summary.vitalsSource.isNotBlank()) put("vitals_source", summary.vitalsSource)
                     }
                     val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
-                    for (base in BackendConfig.getPreferredBaseUrls()) {
+                    for (base in BackendConfig.resolveBaseUrls()) {
                         try {
                             val req = Request.Builder()
                                 .url("$base/dashboard/dashboard_update.php")
@@ -277,30 +309,36 @@ class DashboardRepository(
                                     BackendConfig.markUrlFailed(base)
                                 }
                             }
-                        } catch (_: Exception) {
-                            BackendConfig.markUrlFailed(base)
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            BackendConfig.markUrlFailed(base, e)
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                }
             }
         }
     }
 
     private suspend fun fetchVitalsFromBackend(email: String): Boolean {
+        val actorEmail = sessionManager?.getSession()?.actorEmail.orEmpty()
         return withContext(Dispatchers.IO) {
             val encoded = try { java.net.URLEncoder.encode(email, "UTF-8") } catch (_: Exception) { email }
-            for (base in BackendConfig.getPreferredBaseUrls()) {
+            val encActor = try { java.net.URLEncoder.encode(actorEmail, "UTF-8") } catch (_: Exception) { actorEmail }
+            val query = if (encActor.isNotBlank()) "email=$encoded&actor_email=$encActor" else "email=$encoded"
+            for (base in BackendConfig.resolveBaseUrls()) {
                 try {
                     val req = Request.Builder()
-                        .url("$base/dashboard/dashboard_fetch.php?email=$encoded")
+                        .url("$base/dashboard/dashboard_fetch.php?$query")
                         .addHeader("ngrok-skip-browser-warning", "true")
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
+                        val safe = BackendConfig.parseSafeJsonResponse(resp)
+                        val obj = safe.json
+                        if (obj != null && safe.isHttpSuccess) {
                             BackendConfig.markUrlWorking(base)
-                            val bodyStr = resp.body?.string().orEmpty()
-                            val obj = JSONObject(bodyStr)
                             if (obj.optBoolean("success", false)) {
                                 val vitals = obj.optJSONObject("vitals")
                                 if (vitals != null) {
@@ -308,31 +346,49 @@ class DashboardRepository(
                                     val headline = vitals.optString("safety_headline", currentSummary.safetyHeadline)
                                     val subtext = vitals.optString("safety_subtext", currentSummary.safetySubtext)
                                     val monActive = vitals.optInt("monitoring_active", 1) == 1
-                                    val hr = vitals.optString("heart_rate", currentSummary.heartRate)
-                                    val hrStatus = vitals.optString("heart_rate_status", currentSummary.heartRateStatus)
-                                    val ox = vitals.optString("blood_oxygen", currentSummary.bloodOxygen)
-                                    val oxStatus = vitals.optString("blood_oxygen_status", currentSummary.bloodOxygenStatus)
+                                    val device = vitals.optString("connected_device", "Not connected")
+                                    val hr = vitals.optString("heart_rate", "")
+                                    val hrStatus = vitals.optString("heart_rate_status", if (hr.isBlank()) "Unavailable" else "Recorded")
+                                    val hrTime = vitals.optString("heart_rate_time", "")
+                                    val ox = vitals.optString("blood_oxygen", "")
+                                    val oxStatus = vitals.optString("blood_oxygen_status", if (ox.isBlank()) "Unavailable" else "Recorded")
+                                    val bpSys = vitals.optString("bp_systolic", "")
+                                    val bpDia = vitals.optString("bp_diastolic", "")
+                                    val temp = vitals.optString("temperature", "")
+                                    val source = vitals.optString("vitals_source", "NONE")
+                                    val hasReal = vitals.optBoolean("has_real_vitals", hr.isNotBlank() || ox.isNotBlank() || bpSys.isNotBlank())
 
                                     val updated = currentSummary.copy(
                                         safetyStatus = status,
                                         safetyHeadline = headline,
                                         safetySubtext = subtext,
                                         isMonitoringActive = monActive,
+                                        connectedDevice = device,
                                         heartRate = hr,
                                         heartRateStatus = hrStatus,
+                                        heartRateTime = hrTime,
                                         bloodOxygen = ox,
                                         bloodOxygenStatus = oxStatus,
+                                        bpSystolic = bpSys,
+                                        bpDiastolic = bpDia,
+                                        temperature = temp,
+                                        vitalsSource = source,
+                                        hasRealVitals = hasReal,
                                     )
                                     updateSummary(updated)
+                                    lastFetchedAtMs = System.currentTimeMillis()
                                     return@withContext true
                                 }
                             }
+                            lastFetchedAtMs = System.currentTimeMillis()
+                            return@withContext true
                         } else {
                             BackendConfig.markUrlFailed(base)
                         }
                     }
-                } catch (_: Exception) {
-                    BackendConfig.markUrlFailed(base)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    BackendConfig.markUrlFailed(base, e)
                 }
             }
             false

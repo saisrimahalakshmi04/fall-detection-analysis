@@ -8,24 +8,43 @@ data class AiDiagnosticStep(
 )
 
 data class AnalysisData(
-    val eventIdText: String = "AI ANALYSIS · EVENT FD-1021",
-    val title: String = "Reading movement",
-    val analysisStatus: String = "In progress",
-    val analysisDescription: String = "Comparing posture, movement speed and sensor signals.",
-    val progressPercent: Int = 82,
-    val progressText: String = "82% complete",
-    val timeRemainingText: String = "About 2 seconds left",
-    val timestampText: String = "21 OCT · 10:24:08",
-    val disclaimerText: String = "AI supports a check-in; it cannot confirm an injury or replace a clinical assessment.",
-    val steps: List<AiDiagnosticStep> = listOf(
-        AiDiagnosticStep("Body position mapped", "17 keypoints identified", "Done", "GREEN"),
-        AiDiagnosticStep("Motion change detected", "Sudden downward movement", "Review", "AMBER"),
-        AiDiagnosticStep("Sensor cross-check", "Confirming wearable signal", "82%", "BLUE"),
-    ),
+    val eventIdText: String = "DETECTION PIPELINE",
+    val title: String = "Movement evaluation",
+    val analysisStatus: String = "Standby",
+    val analysisDescription: String = "Analyzing pose posture and recorded sensor context.",
+    val progressPercent: Int = 100,
+    val progressText: String = "Ready",
+    val timeRemainingText: String = "Live monitoring",
+    val timestampText: String = "Now",
+    val disclaimerText: String = "Automated detection alerts require human verification and do not replace clinical assessment.",
+    val steps: List<AiDiagnosticStep> = emptyList(),
 )
 
 class AnalysisRepository {
     fun getAnalysisData(): AnalysisData {
-        return AnalysisData()
+        val incident = EmergencyRepository.activeIncidentFlow.value
+        val latest = HistoryRepository.eventsFlow.value.firstOrNull()
+        val label = incident?.let { "EVENT ${it.incidentId.ifBlank { "ACTIVE" }}" }
+            ?: latest?.let { "EVENT ${it.id}" }
+            ?: "DETECTION PIPELINE"
+        val ts = incident?.detectedAt ?: latest?.dateString ?: "No active event"
+        val desc = incident?.let { "${it.detectionResult} detected in ${it.roomName}" }
+            ?: latest?.let { "${it.title} · ${it.subtitle}" }
+            ?: "Waiting for camera or wearable event signals."
+
+        return AnalysisData(
+            eventIdText = label,
+            analysisStatus = if (incident != null) "Active Alert" else "Ready",
+            analysisDescription = desc,
+            progressPercent = 100,
+            progressText = if (incident != null) "Event captured" else "Monitoring active",
+            timeRemainingText = if (incident != null) "Immediate review" else "Real-time",
+            timestampText = ts,
+            steps = listOf(
+                AiDiagnosticStep("Pose keypoint tracking", "ML Kit skeletal posture check", "Active", "GREEN"),
+                AiDiagnosticStep("Velocity & posture drop", "Checks sudden vertical drop", if (incident != null) "Triggered" else "Standby", if (incident != null) "AMBER" else "GREEN"),
+                AiDiagnosticStep("Backend & evidence sync", "Logs event & video recording", "Ready", "BLUE"),
+            ),
+        )
     }
 }

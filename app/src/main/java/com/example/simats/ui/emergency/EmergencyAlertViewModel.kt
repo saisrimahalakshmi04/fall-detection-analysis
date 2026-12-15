@@ -9,6 +9,7 @@ import com.example.simats.data.repository.EmergencyRepository
 import com.example.simats.data.repository.FallEvidenceManager
 import com.example.simats.data.repository.HistoryRepository
 import com.example.simats.data.repository.LocationHelper
+import com.example.simats.data.repository.PatientLocationSyncRepository
 import com.example.simats.data.repository.ProfileRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -158,12 +159,17 @@ class EmergencyAlertViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingSos = true) }
+            val freshEmergencyLoc = if (email.isNotBlank()) {
+                PatientLocationSyncRepository().syncEmergencyLocationNow(context, email) ?: location
+            } else {
+                location
+            }
             contactsRepository.loadContacts(email)
             val result = contactsRepository.sendSosAlert(
                 email = email,
                 userName = personName,
                 message = alertMessage,
-                location = location,
+                location = freshEmergencyLoc,
             )
 
             val notifSummary = when {

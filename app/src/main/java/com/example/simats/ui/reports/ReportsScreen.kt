@@ -1,6 +1,7 @@
 package com.example.simats.ui.reports
 
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,10 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -35,26 +38,24 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.simats.data.repository.ReportTabType
-import com.example.simats.ui.components.BarChartIcon
-import com.example.simats.ui.components.BellIcon
-import com.example.simats.ui.components.ClockHistoryIcon
+import com.example.simats.ui.components.ClinicalBottomNavBar
 import com.example.simats.ui.components.DownloadTrayIcon
-import com.example.simats.ui.components.HomeIcon
 import com.example.simats.ui.components.InfoCircleIcon
 import com.example.simats.ui.components.PdfDocIcon
 import com.example.simats.ui.components.TopBackBar
-import com.example.simats.ui.components.UserCircleIcon
 import com.example.simats.ui.dashboard.DashboardTab
 import com.example.simats.ui.theme.BackgroundEnd
 import com.example.simats.ui.theme.BackgroundMiddle
 import com.example.simats.ui.theme.BackgroundStart
+import com.example.simats.ui.theme.CardBorder
 import com.example.simats.ui.theme.FallTheme
-import com.example.simats.ui.theme.OrbitLineColor
 import com.example.simats.ui.theme.PrimaryBlue
+import com.example.simats.ui.theme.PulseTeal
 import com.example.simats.ui.theme.TagBackground
 import com.example.simats.ui.theme.TextPrimary
 import com.example.simats.ui.theme.TextSecondary
@@ -66,21 +67,23 @@ fun ReportsScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateHome: () -> Unit = {},
     onBottomTabSelected: (DashboardTab) -> Unit = { if (it == DashboardTab.HOME) onNavigateHome() },
+    showBottomBar: Boolean = true,
+    isCaregiverMode: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val data = uiState.reportsData
     val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshRemote()
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(
-                        BackgroundStart,
-                        BackgroundMiddle,
-                        BackgroundEnd,
-                    ),
+                    colors = listOf(BackgroundStart, BackgroundMiddle, BackgroundEnd),
                 ),
             )
             .systemBarsPadding(),
@@ -89,63 +92,60 @@ fun ReportsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 70.dp)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(bottom = if (showBottomBar) 88.dp else 24.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Header Bar
-            Column(modifier = Modifier.fillMaxWidth()) {
-                TopBackBar(
-                    onNavigateBack = onNavigateBack,
-                    showBell = true,
-                )
+            TopBackBar(
+                onNavigateBack = onNavigateBack,
+                showBell = true,
+            )
 
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = data.categoryText,
+                    text = if (isCaregiverMode) "CAREGIVER · ANALYTICS & PDF REPORTS" else data.categoryText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextTeal,
                     letterSpacing = 0.5.sp,
                 )
-
                 Text(
                     text = data.title,
-                    fontSize = 28.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
 
-            // Timeframe Segmented Selector Pill (Daily, Weekly, Monthly)
+            // Daily / Weekly / Monthly Segmented Selector
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = Color(0xFFE2E8F0),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    ReportTabType.entries.forEach { tabType ->
-                        val isSelected = tabType == uiState.selectedReportTab
+                    ReportTabType.entries.forEach { tab ->
+                        val isSelected = tab == uiState.selectedReportTab
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { viewModel.onReportTabSelected(tabType) },
-                            shape = RoundedCornerShape(20.dp),
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { viewModel.onReportTabSelected(tab) },
+                            shape = RoundedCornerShape(18.dp),
                             color = if (isSelected) Color.White else Color.Transparent,
                             shadowElevation = if (isSelected) 2.dp else 0.dp,
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
+                                modifier = Modifier.padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = when (tabType) {
+                                    text = when (tab) {
                                         ReportTabType.DAILY -> "Daily"
                                         ReportTabType.WEEKLY -> "Weekly"
                                         ReportTabType.MONTHLY -> "Monthly"
@@ -160,11 +160,35 @@ fun ReportsScreen(
                 }
             }
 
-            // Featured Latest Report Hero Card
+            uiState.statusMessage?.let { msg ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFECFDF5),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(msg, fontSize = 12.sp, color = Color(0xFF065F46), modifier = Modifier.weight(1f))
+                        Text(
+                            text = "Dismiss",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue,
+                            modifier = Modifier.clickable { viewModel.clearStatus() },
+                        )
+                    }
+                }
+            }
+
+            // Main Summary & Metrics Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = Color.White,
+                border = BorderStroke(1.dp, CardBorder),
                 shadowElevation = 2.dp,
             ) {
                 Column(
@@ -176,347 +200,219 @@ fun ReportsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFFDCFCE7),
-                        ) {
+                        Surface(shape = CircleShape, color = TagBackground) {
                             Text(
-                                text = "● ${data.latestReportTag}",
+                                text = data.latestReportTag,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0D9488),
+                                color = PrimaryBlue,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
-
                         Text(
                             text = data.syncTimeText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            color = PulseTeal,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
 
                     Text(
                         text = data.reportDateRange,
-                        fontSize = 20.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                     )
-
                     Text(
                         text = data.reportDescription,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
                         color = TextSecondary,
-                        lineHeight = 18.sp,
+                        lineHeight = 17.sp,
                     )
 
-                    // 4 Vitals Summary Columns
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column {
-                            Text(
-                                text = data.metric1Value,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = data.metric1Label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = TextSecondary,
-                            )
+                        ReportMetricTile(Modifier.weight(1f), data.metric1Label, data.metric1Value)
+                        ReportMetricTile(Modifier.weight(1f), data.metric2Label, data.metric2Value)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ReportMetricTile(Modifier.weight(1f), data.metric3Label, data.metric3Value)
+                        ReportMetricTile(Modifier.weight(1f), data.metric4Label, data.metric4Value)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ReportMetricTile(Modifier.weight(1f), "Blood Pressure", data.bpValue)
+                        ReportMetricTile(Modifier.weight(1f), "Temperature", data.tempValue)
+                    }
+
+                    // Primary PDF Actions
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = { viewModel.exportAndSharePdf(context, saveToDownloads = false) },
+                            enabled = !uiState.isGeneratingPdf,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                        ) {
+                            if (uiState.isGeneratingPdf) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                PdfDocIcon(modifier = Modifier.size(16.dp), color = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share PDF", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
 
-                        Column {
-                            Text(
-                                text = data.metric2Value,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = data.metric2Label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = TextSecondary,
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = data.metric3Value,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = data.metric3Label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = TextSecondary,
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = data.metric4Value,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = data.metric4Label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = TextSecondary,
-                            )
+                        Button(
+                            onClick = { viewModel.exportAndSharePdf(context, saveToDownloads = true) },
+                            enabled = !uiState.isGeneratingPdf,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PulseTeal),
+                        ) {
+                            DownloadTrayIcon(modifier = Modifier.size(16.dp), color = Color.White)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save PDF", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    // Export / Share Report Button
-                    Button(
+                    OutlinedButton(
                         onClick = {
-                            val exportContent = viewModel.getExportText()
-                            val sendIntent = Intent().apply {
+                            val txt = viewModel.getExportText()
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_TEXT, exportContent)
+                                putExtra(Intent.EXTRA_TEXT, txt)
                                 type = "text/plain"
                             }
-                            val shareIntent = Intent.createChooser(sendIntent, "Export Health Report")
-                            context.startActivity(shareIntent)
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Report Summary"))
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PrimaryBlue,
-                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            DownloadTrayIcon(
-                                modifier = Modifier.size(18.dp),
-                                color = Color.White,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = data.downloadButtonText,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
+                        Text("Share Text Summary", fontSize = 12.sp, color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            // Report Library Section
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = data.libraryTitle,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                )
+            // Breakdown Library
+            Text(
+                text = data.libraryTitle,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+            )
 
+            data.reportsList.forEach { item ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Color.White,
-                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, CardBorder),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        data.reportsList.forEachIndexed { index, report ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        val exportContent = viewModel.getExportText()
-                                        val sendIntent = Intent().apply {
-                                            action = Intent.ACTION_SEND
-                                            putExtra(Intent.EXTRA_TEXT, exportContent)
-                                            type = "text/plain"
-                                        }
-                                        context.startActivity(Intent.createChooser(sendIntent, "Share Report"))
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = TagBackground,
-                                        modifier = Modifier.size(42.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            PdfDocIcon(
-                                                modifier = Modifier.size(20.dp),
-                                                color = PrimaryBlue,
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    Column {
-                                        Text(
-                                            text = report.title,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimary,
-                                        )
-                                        Text(
-                                            text = report.detailsText,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            color = TextSecondary,
-                                        )
-                                    }
-                                }
-
-                                DownloadTrayIcon(
-                                    modifier = Modifier.size(18.dp),
-                                    color = PrimaryBlue,
-                                )
+                        Surface(
+                            shape = CircleShape,
+                            color = TagBackground,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                PdfDocIcon(modifier = Modifier.size(18.dp), color = PrimaryBlue)
                             }
-
-                            if (index < (data.reportsList.size - 1)) {
-                                HorizontalDivider(color = OrbitLineColor, thickness = 1.dp)
-                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(
+                                item.detailsText,
+                                fontSize = 12.sp,
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
             }
 
-            // Disclaimer Banner Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = Color(0xFFEDF5FF),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    InfoCircleIcon(
-                        modifier = Modifier.size(18.dp),
-                        color = PrimaryBlue,
-                    )
+                    InfoCircleIcon(modifier = Modifier.size(18.dp), color = PrimaryBlue)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = data.disclaimerText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = TextSecondary,
-                        lineHeight = 16.sp,
-                    )
+                    Text(data.disclaimerText, fontSize = 11.sp, color = TextSecondary, lineHeight = 16.sp)
                 }
             }
         }
 
-        // Bottom Navigation Bar
-        DashboardBottomNavBar(
-            selectedTab = DashboardTab.REPORTS,
-            onTabSelected = { tab ->
-                viewModel.onTabSelected(tab)
-                onBottomTabSelected(tab)
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-    }
-}
-
-@Composable
-private fun DashboardBottomNavBar(
-    selectedTab: DashboardTab,
-    onTabSelected: (DashboardTab) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = Color.White,
-        shadowElevation = 8.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            NavBarItem(
-                title = "Home",
-                icon = { HomeIcon(modifier = Modifier.size(20.dp), color = if (selectedTab == DashboardTab.HOME) PrimaryBlue else TextSecondary) },
-                isSelected = selectedTab == DashboardTab.HOME,
-            ) { onTabSelected(DashboardTab.HOME) }
-
-            NavBarItem(
-                title = "History",
-                icon = { ClockHistoryIcon(modifier = Modifier.size(20.dp), color = if (selectedTab == DashboardTab.HISTORY) PrimaryBlue else TextSecondary) },
-                isSelected = selectedTab == DashboardTab.HISTORY,
-            ) { onTabSelected(DashboardTab.HISTORY) }
-
-            NavBarItem(
-                title = "Reports",
-                icon = { BarChartIcon(modifier = Modifier.size(20.dp), color = if (selectedTab == DashboardTab.REPORTS) PrimaryBlue else TextSecondary) },
-                isSelected = selectedTab == DashboardTab.REPORTS,
-            ) { onTabSelected(DashboardTab.REPORTS) }
-
-            NavBarItem(
-                title = "Alerts",
-                icon = { BellIcon(modifier = Modifier.size(20.dp), color = if (selectedTab == DashboardTab.ALERTS) PrimaryBlue else TextSecondary) },
-                isSelected = selectedTab == DashboardTab.ALERTS,
-            ) { onTabSelected(DashboardTab.ALERTS) }
-
-            NavBarItem(
-                title = "Profile",
-                icon = { UserCircleIcon(modifier = Modifier.size(20.dp), color = if (selectedTab == DashboardTab.PROFILE) PrimaryBlue else TextSecondary) },
-                isSelected = selectedTab == DashboardTab.PROFILE,
-            ) { onTabSelected(DashboardTab.PROFILE) }
+        if (showBottomBar) {
+            ClinicalBottomNavBar(
+                selectedTab = DashboardTab.REPORTS,
+                onTabSelected = { tab ->
+                    viewModel.onTabSelected(tab)
+                    onBottomTabSelected(tab)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }
 
 @Composable
-private fun NavBarItem(
-    title: String,
-    icon: @Composable () -> Unit,
-    isSelected: Boolean,
-    onClick: () -> Unit,
+private fun ReportMetricTile(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
 ) {
-    Column(
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFF8FAFC),
     ) {
-        icon()
-        Text(
-            text = title,
-            fontSize = 10.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-            color = if (isSelected) PrimaryBlue else TextSecondary,
-        )
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = value,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (value == "Unavailable") TextSecondary else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                color = TextSecondary,
+            )
+        }
     }
 }
 

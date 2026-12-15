@@ -8,4 +8,6 @@ data class ReportsUiState(
     val reportsData: CareReportsData = CareReportsData(),
     val selectedReportTab: ReportTabType = ReportTabType.WEEKLY,
     val selectedTab: DashboardTab = DashboardTab.REPORTS,
+    val isGeneratingPdf: Boolean = false,
+    val statusMessage: String? = null,
 )
