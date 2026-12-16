@@ -1,0 +1,62 @@
+name: Smoke Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: fall_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: testing/package-lock.json
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          extensions: mysqli
+      - name: Install testing dependencies
+        working-directory: testing
+        run: npm ci
+      - name: Verify test inventory >= 400
+        working-directory: testing
+        run: npm run verify:coverage
+      - name: Run smoke tests (API + DB)
+        if: ${{ vars.BACKEND_SOURCE_DIR != '' }}
+        working-directory: testing
+        env:
+          TEST_DB_HOST: 127.0.0.1
+          TEST_DB_PORT: 3306
+          TEST_DB_NAME: fall_test
+          TEST_DB_USER: root
+          TEST_DB_PASSWORD: ""
+        run: |
+          cp .env.example .env
+          npm run setup
+          npm run seed
+          npm run test:smoke
+      - name: Upload smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-reports
+          path: testing/reports/
+          if-no-files-found: ignore

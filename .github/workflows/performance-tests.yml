@@ -1,0 +1,49 @@
+name: Performance Tests
+
+on:
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  performance:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: fall_test
+        ports:
+          - 3306:3306
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          extensions: mysqli
+      - name: Install testing dependencies
+        working-directory: testing
+        run: npm ci
+      - name: Execute bounded autocannon scenarios
+        if: ${{ vars.BACKEND_SOURCE_DIR != '' }}
+        working-directory: testing
+        run: |
+          cp .env.example .env
+          npm run setup
+          npm run seed
+          npm run test:performance
+          npm run report
+      - name: Upload performance reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-reports
+          path: testing/reports/performance/
+          if-no-files-found: ignore

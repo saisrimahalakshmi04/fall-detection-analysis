@@ -1,0 +1,61 @@
+name: Web Selenium Tests
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'web-app/**', 'testing/tests/web/**', 'testing/tests/accessibility/**' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-selenium:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: fall_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: testing/package-lock.json
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          extensions: mysqli
+      - uses: browser-actions/setup-chrome@v1
+      - name: Install web-app and testing dependencies
+        run: |
+          cd web-app && npm ci
+          cd ../testing && npm ci
+      - name: Execute headless Selenium & Accessibility tests
+        if: ${{ vars.BACKEND_SOURCE_DIR != '' }}
+        working-directory: testing
+        env:
+          HEADLESS: "true"
+          BROWSER: chrome
+        run: |
+          cp .env.example .env
+          npm run setup
+          npm run seed
+          npm run test:web
+          npm run test:accessibility
+          npm run report
+      - name: Upload web screenshots & reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-selenium-reports
+          path: testing/reports/
+          if-no-files-found: ignore

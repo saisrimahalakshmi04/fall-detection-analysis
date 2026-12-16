@@ -1,0 +1,37 @@
+name: Consolidated Report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consolidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: testing/package-lock.json
+      - name: Install testing dependencies
+        working-directory: testing
+        run: npm ci
+      - name: Regenerate Excel, HTML, JSON, and JUnit reports
+        working-directory: testing
+        run: |
+          cp .env.example .env
+          npm run report
+      - name: Upload consolidated reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consolidated-qa-reports
+          path: |
+            testing/reports/excel/
+            testing/reports/html/
+            testing/reports/json/
+            testing/reports/junit/
+          if-no-files-found: ignore

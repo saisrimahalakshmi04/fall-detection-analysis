@@ -1,0 +1,56 @@
+name: Full Regression Tests
+
+on:
+  schedule:
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-regression:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: fall_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: testing/package-lock.json
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          extensions: mysqli
+      - uses: browser-actions/setup-chrome@v1
+      - name: Install web and testing dependencies
+        run: |
+          cd web-app && npm ci
+          cd ../testing && npm ci
+      - name: Verify minimum 400 test cases
+        working-directory: testing
+        run: npm run verify:coverage
+      - name: Execute full regression suite & generate master Excel/HTML reports
+        if: ${{ vars.BACKEND_SOURCE_DIR != '' }}
+        working-directory: testing
+        env:
+          HEADLESS: "true"
+        run: |
+          cp .env.example .env
+          npm run test:all
+      - name: Publish consolidated test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-regression-artifacts
+          path: testing/reports/
+          if-no-files-found: ignore
